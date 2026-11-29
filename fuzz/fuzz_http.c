@@ -142,7 +142,8 @@ static void check_range_and_date(const uint8_t *data, size_t size) {
     }
 
     long long t = http_parse_date(v);
-    if (t >= 0 && !strstr(v, ":60 ")) {
+    /* Only the IMF-fixdate form formats back to itself; the RFC 850 and asctime forms do not. */
+    if (t >= 0 && !strstr(v, ":60 ") && strlen(v) == 29 && v[3] == ',') {
         char d[64];
         CHECK(http_format_date(d, sizeof d, t) > 0 && strcmp(d, v) == 0);
     }

@@ -3,6 +3,7 @@
 Usage: python3 tests/test_integration.py ./cserve-asan
 Uses only the Python standard library.
 """
+import datetime
 import email.utils
 import hashlib
 import http.client
@@ -496,6 +497,13 @@ class ServerTest(unittest.TestCase):
         earlier = email.utils.formatdate(email.utils.parsedate_to_datetime(lm).timestamp() - 1, usegmt=True)
         self.assertEqual(self.fetch("/hello.txt", **{"If-Modified-Since": earlier})[0].status, 200)
         self.assertEqual(self.fetch("/hello.txt", **{"If-Modified-Since": "yesterday"})[0].status, 200)
+        # The obsolete RFC 850 and asctime forms are dates too (RFC 9110 section 5.6.7).
+        when = email.utils.parsedate_to_datetime(lm)
+        for form in (when.strftime("%A, %d-%b-%y %H:%M:%S GMT"), when.strftime("%a %b ") + f"{when.day:2d}" +
+                     when.strftime(" %H:%M:%S %Y")):
+            self.assertEqual(self.fetch("/hello.txt", **{"If-Modified-Since": form})[0].status, 304, form)
+            earlier = (when - datetime.timedelta(seconds=1)).strftime("%A, %d-%b-%y %H:%M:%S GMT")
+            self.assertEqual(self.fetch("/hello.txt", **{"If-Modified-Since": earlier})[0].status, 200)
         # A date in the future is invalid and ignored, so the file is sent, not a 304.
         future = email.utils.formatdate(time.time() + 365 * 86400, usegmt=True)
         self.assertEqual(self.fetch("/hello.txt", **{"If-Modified-Since": future})[0].status, 200)

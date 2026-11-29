@@ -429,36 +429,89 @@ static long long days_from_civil(long long y, int m, int d) {
     return era * 146097 + doe - 719468;
 }
 
-long long http_parse_date(const char *v) {
-    /* Exactly "Www, DD Mmm YYYY HH:MM:SS GMT": 29 characters. Obsolete formats are not accepted;
-     * an unparseable If-Modified-Since is simply ignored, which is always safe. */
-    if (strlen(v) != 29 || v[3] != ',' || v[4] != ' ' || v[7] != ' ' || v[11] != ' ' || v[16] != ' ' ||
-        v[19] != ':' || v[22] != ':' || v[25] != ' ' || memcmp(v + 26, "GMT", 3) != 0)
-        return -1;
-    int wday = -1, mon = -1;
-    for (int i = 0; i < 7; i++)
-        if (memcmp(v, g_days[i], 3) == 0) wday = i;
-    for (int i = 0; i < 12; i++)
-        if (memcmp(v + 8, g_months[i], 3) == 0) mon = i + 1;
-    if (wday < 0 || mon < 0) return -1;
-    const int at[] = {5, 12, 17, 20, 23}, len[] = {2, 4, 2, 2, 2};
-    int f[5];
-    for (int k = 0; k < 5; k++) {
-        f[k] = 0;
-        for (int i = 0; i < len[k]; i++) {
-            char c = v[at[k] + i];
-            if (c < '0' || c > '9') return -1;
-            f[k] = f[k] * 10 + (c - '0');
-        }
+static const char *const g_weekdays[] = {"Sunday", "Monday", "Tuesday", "Wednesday",
+                                         "Thursday", "Friday", "Saturday"};
+
+/* n digits at v, or -1. A space stands in for a leading zero when space_pad is set (asctime's day). */
+static int read_num(const char *v, int n, int space_pad) {
+    int x = 0;
+    for (int i = 0; i < n; i++) {
+        char c = v[i];
+        if (space_pad && i == 0 && c == ' ') continue;
+        if (c < '0' || c > '9') return -1;
+        x = x * 10 + (c - '0');
     }
-    int day = f[0], year = f[1], hh = f[2], mm = f[3], ss = f[4];
+    return x;
+}
+
+static int month_at(const char *v) {
+    for (int i = 0; i < 12; i++)
+        if (memcmp(v, g_months[i], 3) == 0) return i + 1;
+    return -1;
+}
+
+/* "HH:MM:SS" at v into seconds of the day, or -1. A leap second (:60) counts as :59. */
+static long long clock_at(const char *v) {
+    if (v[2] != ':' || v[5] != ':') return -1;
+    int hh = read_num(v, 2, 0), mm = read_num(v + 3, 2, 0), ss = read_num(v + 6, 2, 0);
+    if (hh < 0 || mm < 0 || ss < 0 || hh > 23 || mm > 59 || ss > 60) return -1;
+    return hh * 3600 + mm * 60 + (ss > 59 ? 59 : ss);
+}
+
+/* Checks the calendar date and the weekday it claims, and returns the time, or -1. */
+static long long checked_time(int wday, int day, int mon, long long year, long long secs) {
     static const int mdays[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (day < 1 || day > mdays[mon - 1] || hh > 23 || mm > 59 || ss > 60) return -1;
+    if (wday < 0 || mon < 1 || day < 1 || year < 0 || secs < 0 || day > mdays[mon - 1]) return -1;
     int leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
     if (mon == 2 && day == 29 && !leap) return -1;
     long long days = days_from_civil(year, mon, day);
     if (((days % 7 + 11) % 7) != wday) return -1; /* 1970-01-01 was a Thursday */
-    return days * 86400 + hh * 3600 + mm * 60 + (ss > 59 ? 59 : ss);
+    return days * 86400 + secs;
+}
+
+long long http_parse_date(const char *v) {
+    /* RFC 9110 section 5.6.7: a recipient MUST accept all three HTTP-date formats, though only the
+     * first is ever sent. An unparseable If-Modified-Since is simply ignored, which is always safe.
+     *   IMF-fixdate  "Sun, 06 Nov 1994 08:49:37 GMT"
+     *   RFC 850      "Sunday, 06-Nov-94 08:49:37 GMT"
+     *   asctime      "Sun Nov  6 08:49:37 1994"                                                    */
+    size_t n = strlen(v);
+    int wday = -1;
+    if (n == 29 && v[3] == ',') {
+        if (v[4] != ' ' || v[7] != ' ' || v[11] != ' ' || v[16] != ' ' || v[25] != ' ' ||
+            memcmp(v + 26, "GMT", 3) != 0)
+            return -1;
+        for (int i = 0; i < 7; i++)
+            if (memcmp(v, g_days[i], 3) == 0) wday = i;
+        return checked_time(wday, read_num(v + 5, 2, 0), month_at(v + 8), read_num(v + 12, 4, 0),
+                            clock_at(v + 17));
+    }
+    if (n == 24 && v[3] == ' ') {
+        if (v[7] != ' ' || v[10] != ' ' || v[19] != ' ') return -1;
+        for (int i = 0; i < 7; i++)
+            if (memcmp(v, g_days[i], 3) == 0) wday = i;
+        return checked_time(wday, read_num(v + 8, 2, 1), month_at(v + 4), read_num(v + 20, 4, 0),
+                            clock_at(v + 11));
+    }
+    const char *comma = strchr(v, ',');
+    if (!comma) return -1;
+    size_t wl = (size_t)(comma - v);
+    for (int i = 0; i < 7; i++)
+        if (strlen(g_weekdays[i]) == wl && memcmp(v, g_weekdays[i], wl) == 0) wday = i;
+    const char *d = comma + 1; /* " 06-Nov-94 08:49:37 GMT" */
+    if (wday < 0 || strlen(d) != 23 || d[0] != ' ' || d[3] != '-' || d[7] != '-' || d[10] != ' ' ||
+        d[19] != ' ' || memcmp(d + 20, "GMT", 3) != 0)
+        return -1;
+    int yy = read_num(d + 8, 2, 0);
+    if (yy < 0) return -1;
+    /* A two digit year that would be more than 50 years in the future is the most recent past year
+     * with those last two digits (RFC 9110 section 5.6.7). */
+    time_t now = time(NULL);
+    struct tm tm;
+    long long this_year = gmtime_r(&now, &tm) ? tm.tm_year + 1900LL : 1970;
+    long long year = this_year - this_year % 100 + yy;
+    if (year > this_year + 50) year -= 100;
+    return checked_time(wday, read_num(d + 1, 2, 0), month_at(d + 4), year, clock_at(d + 11));
 }
 
 int http_etag_matches(const char *list, const char *etag) {
