@@ -492,6 +492,24 @@ class ServerTest(unittest.TestCase):
         r, _ = self.fetch("/empty.txt", Range="bytes=0-")
         self.assertEqual((r.status, r.getheader("Content-Range")), (416, "bytes */0"))
 
+    def test_etag_changes_with_a_same_second_same_size_rewrite(self):
+        # The usual way a cache goes stale: an editor or a deploy rewrites a file in place within one
+        # second, keeping its size and inode. Last-Modified cannot tell the versions apart, so the
+        # ETag must (it carries the nanoseconds), or If-None-Match would answer 304 with the old copy.
+        path = os.path.join(self.root, "rewritten.txt")
+        with open(path, "w") as f:
+            f.write("version A")
+        os.utime(path, ns=(1_700_000_000_000_000_100, 1_700_000_000_000_000_100))
+        r, _ = self.fetch("/rewritten.txt")
+        old_etag, old_lm = r.getheader("ETag"), r.getheader("Last-Modified")
+        with open(path, "w") as f:
+            f.write("version B")
+        os.utime(path, ns=(1_700_000_000_000_000_200, 1_700_000_000_000_000_200))
+        r, body = self.fetch("/rewritten.txt", **{"If-None-Match": old_etag})
+        self.assertEqual((r.status, body), (200, b"version B"))
+        self.assertEqual(r.getheader("Last-Modified"), old_lm)  # same second: the date alone cannot tell
+        self.assertNotEqual(r.getheader("ETag"), old_etag)
+
     def test_ignored_ranges_send_the_whole_file(self):
         for spec in ("bytes=0-1,4-5", "bytes=5-2", "lines=1-2", "bytes=x"):
             r, body = self.fetch("/hello.txt", Range=spec)
