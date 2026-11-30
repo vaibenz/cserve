@@ -130,6 +130,15 @@ class ServerTest(unittest.TestCase):
         with open(os.path.join(base, "secret.txt"), "w") as f:
             f.write("TOP SECRET")
         os.symlink(os.path.join(base, "secret.txt"), os.path.join(root, "escape.txt"))
+        # Directories whose index.html is a symlink: to a file elsewhere in the root, which is served,
+        # and to one outside it, which is not.
+        os.makedirs(os.path.join(root, "shared"))
+        with open(os.path.join(root, "shared", "page.html"), "w") as f:
+            f.write("<h1>shared</h1>")
+        os.makedirs(os.path.join(root, "linked"))
+        os.symlink("../shared/page.html", os.path.join(root, "linked", "index.html"))
+        os.makedirs(os.path.join(root, "leaky"))
+        os.symlink(os.path.join(base, "secret.txt"), os.path.join(root, "leaky", "index.html"))
         os.makedirs(os.path.join(root, ".git"))
         with open(os.path.join(root, ".git", "config"), "w") as f:
             f.write("[remote] url = SECRET")
@@ -223,6 +232,20 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 403, path)
             self.assertNotIn(b"SECRET", body)
             conn.close()
+
+    def test_index_symlink_within_the_root(self):
+        # A directory's index.html was opened beneath the directory itself, so a symlink to a page
+        # elsewhere in the root ("../shared/page.html") was refused with a 403 like an escape, while
+        # the same symlink under any other name was served. The root is the boundary for both.
+        conn = self.raw()
+        conn.send(get(self.port, "/linked/"))
+        status, _, body = conn.response()
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"<h1>shared</h1>")
+        conn.send(get(self.port, "/leaky/"))
+        status, _, body = conn.response()
+        self.assertEqual(status, 403)
+        self.assertNotIn(b"SECRET", body)
 
     def test_dotfiles_are_hidden(self):
         # A root that is a checkout or build folder must not hand out .git/ or .env, and 404

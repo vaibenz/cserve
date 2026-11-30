@@ -311,8 +311,15 @@ static void build_response(conn *c, const http_request *req) {
                 return;
             }
         }
-        int idx = open_beneath(fd, "index.html");
+        /* Opened from the root, not from the directory: beneath the directory, a symlink to a page
+         * elsewhere in the root ("../shared/page.html") was refused like an escape, though the same
+         * link under any other name is served. The root is the boundary, for an index as for a file. */
         close(fd);
+        char ipath[MAX_PATH_LEN + 16];
+        size_t rlen = strlen(rel);
+        if (rlen == 1 && rel[0] == '.') snprintf(ipath, sizeof ipath, "index.html");
+        else snprintf(ipath, sizeof ipath, "%s%sindex.html", rel, rel[rlen - 1] == '/' ? "" : "/");
+        int idx = open_beneath(g_root_fd, ipath);
         if (idx < 0) { build_error(c, status_for_errno(errno), req->keep_alive, head, NULL); return; }
         fd = idx;
         is_index = 1;
