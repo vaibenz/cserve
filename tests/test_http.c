@@ -264,6 +264,35 @@ static void test_path_safety(void) {
     CHECK(http_path_is_safe(r.path) == 0);
 }
 
+/* http_url_decode on its own. Through the parser the buffer is always MAX_PATH_LEN and the input shorter, so the
+ * edge where the output exactly fills dst, and every malformed escape at the end of the input, are checked here. */
+static void test_url_decode(void) {
+    char out[8];
+    CHECK(http_url_decode("abc", 3, out, sizeof out) == 3 && strcmp(out, "abc") == 0);
+    CHECK(http_url_decode("", 0, out, sizeof out) == 0 && out[0] == '\0');
+    CHECK(http_url_decode("%41%62%2f", 9, out, sizeof out) == 3 && strcmp(out, "Ab/") == 0); /* either hex case */
+    CHECK(http_url_decode("a+b", 3, out, sizeof out) == 3 && strcmp(out, "a+b") == 0);       /* '+' is not a space */
+    CHECK(http_url_decode("%2541", 5, out, sizeof out) == 3 && strcmp(out, "%41") == 0);     /* decoded once only */
+    CHECK(http_url_decode("abc%41", 4, out, sizeof out) == -1); /* n stops inside the escape: "abc%" */
+    CHECK(http_url_decode("abc%41", 5, out, sizeof out) == -1); /* "abc%4" */
+    CHECK(http_url_decode("%", 1, out, sizeof out) == -1);
+    CHECK(http_url_decode("%g1", 3, out, sizeof out) == -1);
+    CHECK(http_url_decode("%1g", 3, out, sizeof out) == -1);
+    CHECK(http_url_decode("% 1", 3, out, sizeof out) == -1);
+    CHECK(http_url_decode("a%00b", 5, out, sizeof out) == -1); /* an encoded NUL would end the path early */
+
+    /* Seven bytes and the NUL fill out[8] exactly; eight do not fit and nothing is written past the end. */
+    char exact[8];
+    CHECK(http_url_decode("abcdefg", 7, exact, sizeof exact) == 7 && strcmp(exact, "abcdefg") == 0);
+    CHECK(http_url_decode("a%62cdef%67", 11, exact, sizeof exact) == 7 && strcmp(exact, "abcdefg") == 0);
+    char guarded[9];
+    memset(guarded, 'X', sizeof guarded);
+    CHECK(http_url_decode("abcdefgh", 8, guarded, 8) == -1);
+    CHECK(guarded[8] == 'X');
+    CHECK(http_url_decode("x", 1, out, 1) == -1); /* no room for even the NUL after one byte */
+    CHECK(http_url_decode("", 0, out, 1) == 0 && out[0] == '\0');
+}
+
 static void test_hidden_paths(void) {
     CHECK(http_path_is_hidden("/") == 0);
     CHECK(http_path_is_hidden("/a/b.txt") == 0);
@@ -419,6 +448,7 @@ int main(void) {
     test_pipelining();
     test_leading_empty_lines();
     test_path_safety();
+    test_url_decode();
     test_hidden_paths();
     test_helpers();
     test_range();
