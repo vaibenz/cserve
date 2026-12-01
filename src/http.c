@@ -102,7 +102,7 @@ int http_url_encode(const char *src, char *dst, size_t dstsz) {
     size_t j = 0;
     for (const unsigned char *p = (const unsigned char *)src; *p; p++) {
         int plain = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
-                    strchr("-._~!$&'()*+,;=@/", *p) != NULL;
+                    strchr("-._~!$&'()*+,;=@", *p) != NULL;
         if (j + (plain ? 1 : 3) >= dstsz) return -1;
         if (plain) {
             dst[j++] = (char)*p;
@@ -235,6 +235,14 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
         req->path[1] = '\0';
     } else if (http_url_decode(target, path_len, req->path, sizeof req->path) < 0) {
         return PARSE_ERROR;
+    } else {
+        /* Decoding turns each escape into one byte, so the last raw segment's share of the decoded path
+         * is its length less two bytes per '%'. */
+        size_t seg = path_len;
+        while (seg > 0 && target[seg - 1] != '/') seg--;
+        req->last_segment_len = path_len - seg;
+        for (size_t i = seg; i < path_len; i++)
+            if (target[i] == '%') req->last_segment_len -= 2;
     }
     /* Kept as sent (every byte is visible ASCII, checked above) so a redirect can carry it on. */
     if (path_len < target_len && target[path_len] == '?') {

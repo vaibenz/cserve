@@ -207,6 +207,38 @@ class ServerTest(unittest.TestCase):
         r = c.getresponse()
         self.assertEqual((r.status, r.read()), (200, b"spaced"))
 
+    def test_directory_redirect_keeps_an_encoded_slash_in_its_segment(self):
+        # "/nest%2Fdeep" is one segment of the URL the client holds, though it decodes to the directory
+        # nest/deep. The redirect used "deep/", the text after the last decoded '/', which the client
+        # resolves to "/deep/": another directory. "/nest%2Fdeep%2F" ends in a decoded '/' and was served
+        # in place, where the page's relative links resolve against "/". Both must land on the index.
+        import urllib.parse
+        os.makedirs(os.path.join(self.root, "nest", "deep"), exist_ok=True)
+        with open(os.path.join(self.root, "nest", "deep", "index.html"), "w") as f:
+            f.write("<h1>deep</h1>")
+        os.makedirs(os.path.join(self.root, "deep"), exist_ok=True)  # the wrong target, to be sure
+        with open(os.path.join(self.root, "deep", "index.html"), "w") as f:
+            f.write("<h1>wrong</h1>")
+        c = self.client()
+        for path in ["/nest%2Fdeep", "/nest%2Fdeep%2F", "/nest%2Fdeep?x=1"]:
+            c.request("GET", path)
+            r = c.getresponse()
+            r.read()
+            self.assertEqual(r.status, 301, path)
+            target = urllib.parse.urljoin("http://h" + path, r.getheader("Location"))
+            self.assertNotIn("//", target[len("http://"):], path)
+            c.request("GET", target[len("http://h"):])
+            r = c.getresponse()
+            self.assertEqual((r.status, r.read()), (200, b"<h1>deep</h1>"), path)
+        # A segment that decodes to "//host" stays a path: it can never become a redirect to another site.
+        os.makedirs(os.path.join(self.root, "nest", "evil.example"), exist_ok=True)
+        c.request("GET", "/nest/%2F%2Fevil.example")
+        r = c.getresponse()
+        r.read()
+        self.assertEqual(r.status, 301)
+        target = urllib.parse.urljoin("http://h/nest/%2F%2Fevil.example", r.getheader("Location"))
+        self.assertEqual(urllib.parse.urlsplit(target).netloc, "h", r.getheader("Location"))
+
     def test_absolute_form_target(self):
         # RFC 9112 section 3.2.2: a server must accept "GET http://host/path", not answer 400.
         conn = self.raw()

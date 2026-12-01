@@ -31,6 +31,10 @@ typedef struct {
     http_method method;
     char path[MAX_PATH_LEN]; /* percent decoded, query string removed */
     char query[MAX_PATH_LEN]; /* the raw query after '?', not decoded; empty when absent */
+    /* How many bytes at the end of path were decoded from the target's last segment, the text after its
+     * last raw '/'. 0 when the target ends in '/'. An encoded slash ("/a%2Fb") decodes to a '/' that is
+     * not a segment boundary in the URL the client resolves relative references against. */
+    size_t last_segment_len;
     int version_minor;       /* 0 or 1 */
     int keep_alive;          /* should the connection stay open afterwards */
     long long content_length;
@@ -53,10 +57,11 @@ parse_result http_parse_request(const char *buf, size_t len, http_request *req);
  * escape, an encoded NUL byte, or if dst is too small. */
 int http_url_decode(const char *src, size_t n, char *dst, size_t dstsz);
 
-/* Percent encodes src into dst for use in a URL path: everything but unreserved
- * characters and the sub delimiters safe in a path segment is escaped, ':' too,
- * so a relative reference can never be read as a scheme. Returns the encoded
- * length, or -1 if dst is too small. */
+/* Percent encodes src into dst as one URL path segment: everything but unreserved
+ * characters and the sub delimiters safe in a segment is escaped, ':' too, so a
+ * relative reference can never be read as a scheme, and '/' too, so a name that
+ * holds one stays one segment and cannot start a "//host" reference. Returns the
+ * encoded length, or -1 if dst is too small. */
 int http_url_encode(const char *src, char *dst, size_t dstsz);
 
 /* 1 if path is absolute and has no ".." segment, else 0. */

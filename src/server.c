@@ -296,10 +296,12 @@ static void build_response(conn *c, const http_request *req) {
          * resolve against "/" instead of "/docs/". The Location is relative (RFC 9110 section
          * 10.2.2 allows it), just the last segment plus a slash, so it stays short. The query
          * goes along, or "/search?q=x" would land on "/search/" having lost the search; if it
-         * does not fit it is dropped. A name too long to encode is served in place, as before. */
-        size_t plen = strlen(req->path);
-        if (req->path[plen - 1] != '/') {
-            const char *seg = strrchr(req->path, '/') + 1;
+         * does not fit it is dropped. A name too long to encode is served in place, as before.
+         * The segment is the one the client sent, not the text after the last decoded '/':
+         * "/a%2Fdocs" is one segment, so "docs/" would resolve to "/docs/", another directory,
+         * and "/a%2Fdocs%2F" ends in a decoded '/' but still needs its slash. */
+        if (req->last_segment_len > 0) {
+            const char *seg = req->path + strlen(req->path) - req->last_segment_len;
             char enc[600], loc[640];
             int fits = http_url_encode(seg, enc, sizeof enc) >= 0;
             if (fits && (!req->query[0] || snprintf(loc, sizeof loc, "Location: %s/?%s\r\n", enc, req->query) >=

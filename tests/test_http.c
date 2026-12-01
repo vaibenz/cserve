@@ -239,10 +239,25 @@ static void test_path_safety(void) {
     CHECK(http_url_encode("\xc3\xa9", enc, sizeof enc) > 0 && strcmp(enc, "%C3%A9") == 0);
     CHECK(http_url_encode("abc", enc, 3) == -1); /* no room for the NUL */
     CHECK(http_url_encode("%", enc, 3) == -1);
+    /* One segment: a '/' in it is escaped, so it cannot split the segment or start "//host". */
+    CHECK(http_url_encode("a/b", enc, sizeof enc) > 0 && strcmp(enc, "a%2Fb") == 0);
+    CHECK(http_url_encode("//evil.example", enc, sizeof enc) > 0 && strcmp(enc, "%2F%2Fevil.example") == 0);
     char dec[64]; /* decoding the encoding gives back the name */
     const char *name = "we\x01ird: name?#%.txt";
     int en = http_url_encode(name, enc, sizeof enc);
     CHECK(en > 0 && http_url_decode(enc, (size_t)en, dec, sizeof dec) >= 0 && strcmp(dec, name) == 0);
+
+    /* The decoded bytes of the last raw segment, which a directory redirect must keep whole. */
+    http_request s;
+    CHECK(parse("GET /docs HTTP/1.1\r\nHost: a\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 4);
+    CHECK(parse("GET /docs/ HTTP/1.1\r\nHost: a\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 0);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 0);
+    CHECK(parse("GET /x/a%2Fdocs?q=1 HTTP/1.1\r\nHost: a\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 6 &&
+          strcmp(s.path + strlen(s.path) - s.last_segment_len, "a/docs") == 0);
+    CHECK(parse("GET /a%2F HTTP/1.1\r\nHost: a\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 2);
+    CHECK(parse("GET /%41%42c HTTP/1.1\r\nHost: a\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 3);
+    CHECK(parse("GET http://h/x/docs HTTP/1.1\r\nHost: h\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 4);
+    CHECK(parse("GET http://h HTTP/1.1\r\nHost: h\r\n\r\n", &s) == PARSE_OK && s.last_segment_len == 0);
 
     http_request r; /* an encoded traversal decodes first, then is caught */
     CHECK(parse("GET /%2e%2e/secret HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_OK);
