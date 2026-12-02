@@ -66,6 +66,11 @@ static int is_host_value(const char *v, size_t n) {
     } else {
         while (i < n && v[i] != ':') {
             if (!is_reg_name_char(v[i])) return 0;
+            /* A '%' in a reg-name only starts a pct-encoded octet: "a%zz" or a trailing "a%" is not a host. */
+            if (v[i] == '%') {
+                if (i + 2 >= n || hexval(v[i + 1]) < 0 || hexval(v[i + 2]) < 0) return 0;
+                i += 2;
+            }
             i++;
         }
     }

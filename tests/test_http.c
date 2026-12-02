@@ -155,6 +155,13 @@ static void test_host_value(void) {
     CHECK(parse("GET / HTTP/1.1\r\nHost: [a.com]\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a]b\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a:[80]\r\n\r\n", &r) == PARSE_ERROR);
+    /* A '%' in a host name is only the start of an escape of two hex digits (RFC 3986 pct-encoded). */
+    CHECK(parse("GET / HTTP/1.1\r\nHost: caf%C3%A9.example\r\n\r\n", &r) == PARSE_OK);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a%zz\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a%4\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a%\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a%:80\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET http://a%2g/x HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR); /* the authority too */
 }
 
 /* A NUL inside a header line must make the request a 400, not be skipped over (RFC 9110 5.5). */
