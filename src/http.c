@@ -1,5 +1,6 @@
 #include "http.h"
 
+#include <arpa/inet.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -56,12 +57,17 @@ static int is_reg_name_char(char c) {
 static int is_host_value(const char *v, size_t n) {
     size_t i = 0;
     if (n > 0 && v[0] == '[') {
-        int colons = 0;
-        for (i = 1; i < n && v[i] != ']'; i++) {
-            if (v[i] == ':') colons++;
-            else if (v[i] != '.' && hexval(v[i]) < 0) return 0;
-        }
-        if (i == n || colons == 0) return 0; /* unclosed, or not an IPv6 address */
+        for (i = 1; i < n && v[i] != ']'; i++)
+            if (v[i] != ':' && v[i] != '.' && hexval(v[i]) < 0) return 0;
+        if (i == n) return 0; /* unclosed */
+        /* The right characters are not enough: "[::1::]", "[1:::2]" and "[12345::]" are not addresses.
+         * inet_pton holds the text to the RFC 4291 forms, embedded IPv4 included. */
+        char addr[64];
+        struct in6_addr a6;
+        if (i - 1 >= sizeof addr) return 0;
+        memcpy(addr, v + 1, i - 1);
+        addr[i - 1] = '\0';
+        if (inet_pton(AF_INET6, addr, &a6) != 1) return 0;
         i++;
     } else {
         while (i < n && v[i] != ':') {
