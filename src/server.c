@@ -684,14 +684,18 @@ int server_run(const server_config *cfg) {
     sigaction(SIGTERM, &sa, NULL);
     signal(SIGPIPE, SIG_IGN); /* a peer closing mid sendfile must not kill us */
 
-    worker *workers = calloc((size_t)cfg->threads, sizeof *workers);
+    /* -m is a cap on the whole server, so it is split exactly: the first max_conns % threads workers
+     * take one connection more than the rest. Rounding every share up instead let "-m 10 -t 4" hold 12
+     * and "-m 1 -t 8" hold 8. A worker needs a share of at least one, so there are never more workers
+     * than connections. */
+    int threads = cfg->threads < cfg->max_conns ? cfg->threads : cfg->max_conns;
+    worker *workers = calloc((size_t)threads, sizeof *workers);
     if (!workers) return 1;
-    for (int i = 0; i < cfg->threads; i++) {
+    for (int i = 0; i < threads; i++) {
         worker *w = &workers[i];
         w->id = i;
         w->cfg = cfg;
-        /* Rounded up without computing max_conns + threads - 1, which overflows near INT_MAX. */
-        w->max_conns = cfg->max_conns / cfg->threads + (cfg->max_conns % cfg->threads != 0);
+        w->max_conns = cfg->max_conns / threads + (i < cfg->max_conns % threads);
         w->spare_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
         w->listen_fd = make_listener(cfg->port);
         w->epfd = epoll_create1(EPOLL_CLOEXEC);
@@ -705,14 +709,14 @@ int server_run(const server_config *cfg) {
     }
     if (!cfg->quiet)
         printf("cserve listening on :%d%s with %d worker%s, serving %s\n", cfg->port, g_tls ? " (TLS)" : "",
-               cfg->threads, cfg->threads == 1 ? "" : "s", g_root_real);
+               threads, threads == 1 ? "" : "s", g_root_real);
     fflush(stdout);
 
-    for (int i = 0; i < cfg->threads; i++)
+    for (int i = 0; i < threads; i++)
         pthread_create(&workers[i].tid, NULL, worker_main, &workers[i]);
 
     unsigned long long accepted = 0, responses = 0, head_timeouts = 0, evicted = 0, refused = 0;
-    for (int i = 0; i < cfg->threads; i++) {
+    for (int i = 0; i < threads; i++) {
         pthread_join(workers[i].tid, NULL);
         accepted += workers[i].accepted;
         responses += workers[i].responses;

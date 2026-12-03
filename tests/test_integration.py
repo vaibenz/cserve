@@ -1018,6 +1018,27 @@ class OptionsTest(unittest.TestCase):
             conn.close()
             stop_server(proc)
 
+    def test_connection_cap_holds_across_workers(self):
+        # Each worker's share was rounded up, so "-m 2 -t 4" gave four workers one slot each and held
+        # four connections. Busy ones (mid request head) cannot be evicted, so the extras are refused.
+        with tempfile.TemporaryDirectory() as root:
+            port, proc = start_server(root, ["-t", "4", "-m", "2", "-H", "10"])
+            time.sleep(0.2)  # let the server drop start_server's probe connection
+            conns = []
+            for _ in range(16):
+                conn = RawConn(port)
+                conns.append(conn)
+                try:
+                    conn.send(b"GET / HTTP/1.1\r\n")
+                except OSError:
+                    pass
+            time.sleep(0.3)
+            alive = sum(not c.is_closed(wait=0.2) for c in conns)
+            for c in conns:
+                c.close()
+            stop_server(proc)
+            self.assertEqual(alive, 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

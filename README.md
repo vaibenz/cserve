@@ -79,7 +79,7 @@ An idle timeout alone does not protect a server, because the cheapest attacks ar
 
 **Slow reads** are the mirror image: request a large file, then read it a trickle at a time. While a response is going out, events no longer count as activity. Instead, each idle check asks the kernel how many bytes the client has acknowledged (`TCP_INFO`, `tcpi_bytes_acked`) and requires at least 1 KB/s since the last check.
 
-**Running out of connections**: past `-m` connections the longest idle keep alive connection is closed to make room. If even that one is in the middle of a request, the newcomer is refused instead, because closing a busy connection would hand the attacker a way to evict real clients.
+**Running out of connections**: past `-m` connections the longest idle keep alive connection is closed to make room. If even that one is in the middle of a request, the newcomer is refused instead, because closing a busy connection would hand the attacker a way to evict real clients. The cap is for the whole server, split exactly between the workers (never more workers than `-m`), so `-m 10 -t 4` holds 10 connections, not 12.
 
 **Running out of file descriptors**: the listener is level triggered, so a connection that `accept4` cannot take (`EMFILE`) is reported again at once, forever. Each worker keeps one spare descriptor: it gives it back, accepts and closes the waiting connection, and takes it again.
 
