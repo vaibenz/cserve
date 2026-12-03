@@ -265,6 +265,22 @@ class ServerTest(unittest.TestCase):
             self.assertNotIn(b"SECRET", body)
             conn.close()
 
+    def test_extra_leading_slashes_stay_in_the_root(self):
+        # "//hello.txt" was opened as the absolute path "/hello.txt", from the host's "/" instead of the
+        # root, so a file that is there got 403 and, without openat2, a host path's existence leaked.
+        for path, status, body in [("//hello.txt", 200, b"hello world\n"), ("///docs/", 200, b"<h1>docs</h1>"),
+                                   ("//", 200, b"<h1>home</h1>"), ("//etc/passwd", 404, None),
+                                   ("//nope", 404, None), ("//%2e%2e/secret.txt", 403, None)]:
+            conn = self.raw()
+            conn.send(get(self.port, path))
+            got, _, got_body = conn.response()
+            self.assertEqual(got, status, path)
+            if body is not None:
+                self.assertEqual(got_body, body, path)
+            self.assertNotIn(b"SECRET", got_body)
+            self.assertNotIn(b"root:", got_body)
+            conn.close()
+
     def test_index_symlink_within_the_root(self):
         # A directory's index.html was opened beneath the directory itself, so a symlink to a page
         # elsewhere in the root ("../shared/page.html") was refused with a 403 like an escape, while

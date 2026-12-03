@@ -283,7 +283,12 @@ static void build_response(conn *c, const http_request *req) {
         return;
     }
 
-    const char *rel = req->path + 1; /* strip the leading slash */
+    /* Every leading slash goes, not just the first: "//hello.txt" left as "/hello.txt" is an absolute
+     * path, which openat resolves from the host's "/" and not from the root. openat2 then refuses it
+     * outright (a 403 for a file that is there), and the fallback opens it and only then refuses it,
+     * so "//etc/passwd" (403) and "//nope" (404) would tell a client which files exist on the host. */
+    const char *rel = req->path;
+    while (*rel == '/') rel++;
     if (*rel == '\0') rel = ".";
     int fd = open_beneath(g_root_fd, rel);
     if (fd < 0) { build_error(c, status_for_errno(errno), req->keep_alive, head, NULL); return; }
