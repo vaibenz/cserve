@@ -605,7 +605,14 @@ static void accept_all(worker *w) {
         /* Register for both directions once. With EPOLLET we are only told
          * about transitions, so there is no busy wakeup for a writable socket. */
         struct epoll_event ev = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data.ptr = c};
-        if (epoll_ctl(w->epfd, EPOLL_CTL_ADD, fd, &ev) < 0) { close(fd); free(c); continue; }
+        /* Can fail under load (ENOSPC once fs.epoll.max_user_watches is reached), so the TLS session
+         * made above is freed here too, or every refused connection would leak one. */
+        if (epoll_ctl(w->epfd, EPOLL_CTL_ADD, fd, &ev) < 0) {
+            tls_close(c->ssl);
+            close(fd);
+            free(c);
+            continue;
+        }
         lru_push_front(w, c);
         c->last_active = c->acked_at = now_ms();
         head_start(w, c); /* the first request head, and with TLS the handshake, are on the clock */

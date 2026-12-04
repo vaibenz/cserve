@@ -134,7 +134,7 @@ The end to end suite (`tests/test_integration.py`, standard library only) starts
 
 * **HTTP**: keep alive, pipelining (with a stray CRLF between requests, which RFC 9112 says to ignore), requests split across packets, SHA 256 integrity of an 8 MB transfer, 64 concurrent clients, the error statuses, path traversal attempts including an encoded `%2e%2e`, extra leading slashes (`//hello.txt`, `//etc/passwd`), a symlink out of the root and a directory index.html symlinked elsewhere inside it (served) or outside it (refused), and hidden `.git/` and `.env` files
 * **Ranges and conditions**: every range form, unsatisfiable and ignored ranges, `If-None-Match` lists, `If-Modified-Since`, `If-Range`, an `ETag` that changes when only the nanosecond mtime does, and a download resumed over one keep alive connection
-* **TLS**: handshake and ALPN, keep alive, pipelining, integrity, a range, a slow reader, 32 concurrent clients, a plaintext client dropped, an h2 only client refused, a stalled handshake reaped
+* **TLS**: handshake and ALPN, keep alive, pipelining, integrity, a range, a slow reader, 32 concurrent clients, a plaintext client dropped, an h2 only client refused, a stalled handshake reaped, and no TLS session leaked when `epoll` refuses a new connection
 * **Attacks**: Slowloris gets `408` at the deadline, 50 attackers at once do not stop service, eviction and refusal at the cap, a slow reader that is still taking data is kept, a trickle reader is reaped, a stalled reader is reaped, and 100 clients against 64 descriptors
 
 ## Benchmarks

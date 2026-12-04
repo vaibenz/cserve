@@ -81,11 +81,12 @@ class RawConn:
         self.sock.close()
 
 
-def start_server(root, extra, max_fds=None):
+def start_server(root, extra, max_fds=None, env=None):
     port = free_port()
     limit = (lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (max_fds, max_fds))) if max_fds else None
     proc = subprocess.Popen([BINARY, "-p", str(port), "-r", root, "-t", "2", "-i", "2", "-q"] + extra,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=limit)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=limit,
+                            env=dict(os.environ, **env) if env else None)
     for _ in range(100):
         try:
             socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
@@ -985,6 +986,28 @@ class TlsTest(unittest.TestCase):
         conn = RawConn(self.port)  # TCP connects, then never sends a ClientHello
         self.addCleanup(conn.close)
         self.assertTrue(conn.is_closed(wait=5.0))  # server runs with -i 2
+
+    def test_session_freed_when_a_connection_cannot_be_registered(self):
+        # epoll_ctl can refuse a new socket (ENOSPC past fs.epoll.max_user_watches). The connection was
+        # closed but its TLS session was not freed, a leak per refused client. A preloaded shim makes
+        # every client registration fail; LeakSanitizer then fails the server's exit at stop_server.
+        shim_c, shim = os.path.join(self.tmp.name, "epoll_shim.c"), os.path.join(self.tmp.name, "epoll_shim.so")
+        with open(shim_c, "w") as f:
+            f.write("#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <sys/epoll.h>\n"
+                    "int epoll_ctl(int epfd, int op, int fd, struct epoll_event *ev) {\n"
+                    "    static int (*real)(int, int, int, struct epoll_event *);\n"
+                    "    if (!real) real = (int (*)(int, int, int, struct epoll_event *))dlsym(RTLD_NEXT, \"epoll_ctl\");\n"
+                    "    if (op == EPOLL_CTL_ADD && ev && (ev->events & EPOLLET)) { errno = ENOSPC; return -1; }\n"
+                    "    return real(epfd, op, fd, ev);\n}\n")
+        subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-o", shim, shim_c, "-ldl"],
+                       check=True, capture_output=True)
+        env = {"LD_PRELOAD": shim, "ASAN_OPTIONS": "verify_asan_link_order=0"}
+        port, proc = start_server(os.path.join(self.tmp.name, "www"), ["-c", self.cert, "-k", self.key], env=env)
+        for _ in range(5):
+            conn = RawConn(port)
+            self.assertTrue(conn.is_closed())
+            conn.close()
+        stop_server(proc)
 
 
 class OptionsTest(unittest.TestCase):
