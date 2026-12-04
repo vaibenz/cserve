@@ -398,6 +398,27 @@ class ServerTest(unittest.TestCase):
         status, headers, _ = conn.response()
         self.assertEqual((status, headers["allow"]), (405, "GET, HEAD"))
 
+    def test_method_not_allowed_keeps_the_connection_unless_a_body_was_sent(self):
+        # A bodyless OPTIONS (a CORS preflight) or DELETE used to close the connection after its 405, so the
+        # next request needed a new one. Only a request with a body, which is never read, must close it.
+        conn = self.raw()
+        conn.send(b"OPTIONS /hello.txt HTTP/1.1\r\nHost: x\r\n\r\nDELETE /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n"
+                  b"GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        for _ in range(2):
+            status, headers, _ = conn.response()
+            self.assertEqual((status, headers["connection"]), (405, "keep-alive"))
+        self.assertEqual(conn.response()[0], 200)
+        conn = self.raw()
+        conn.send(b"POST /hello.txt HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nGET /x"
+                  b"GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        status, headers, _ = conn.response()
+        self.assertEqual((status, headers["connection"]), (405, "close"))
+        self.assertTrue(conn.is_closed())
+        conn = self.raw()
+        conn.send(b"OPTIONS * HTTP/1.0\r\n\r\n")  # HTTP/1.0 without keep-alive still closes
+        status, headers, _ = conn.response()
+        self.assertEqual((status, headers["connection"]), (405, "close"))
+
     def test_header_too_large(self):
         conn = self.raw()
         conn.send(b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: " + b"a" * 10000 + b"\r\n\r\n")

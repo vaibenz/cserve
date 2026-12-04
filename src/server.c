@@ -265,7 +265,9 @@ static int status_for_errno(int err) {
 static void build_response(conn *c, const http_request *req) {
     int head = req->method == M_HEAD;
     if (req->method == M_OTHER) {
-        build_error(c, 405, 0, 0, "Allow: GET, HEAD\r\n");
+        /* The connection only has to close when a body was sent, since bodies are never read. A bodyless
+         * OPTIONS (every CORS preflight) or DELETE used to cost the client its connection as well. */
+        build_error(c, 405, req->content_length == 0 ? req->keep_alive : 0, 0, "Allow: GET, HEAD\r\n");
         return;
     }
     if (req->content_length > 0) { /* a GET with a body: we do not read bodies, so close */
