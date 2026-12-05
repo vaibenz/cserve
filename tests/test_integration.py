@@ -341,6 +341,20 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, body), (200, b"hello world\n"))
         conn.close()
 
+    def test_head_error_has_no_body(self):
+        # An error answer to HEAD must carry no content either (RFC 9110 section 9.3.2), but a refused HEAD
+        # got the HTML error page after its head, as a GET would.
+        for req, status in [(b"HEAD / HTTP/2.0\r\nHost: x\r\n\r\n", 505),
+                            (b"HEAD / HTTP/1.1\r\nHost: a b\r\n\r\n", 400),
+                            (b"HEAD / HTTP/1.1\r\nHost: x\r\nX-Big: " + b"a" * 10000 + b"\r\n\r\n", 431)]:
+            with self.subTest(status=status):
+                conn = self.raw()
+                conn.send(req)
+                got, _, _ = conn.response(head_only=True)
+                self.assertEqual(got, status)
+                self.assertEqual(conn.buf, b"")
+                self.assertTrue(conn.is_closed())  # nothing but the close follows the head
+
     def test_keep_alive_many_requests(self):
         conn = self.raw()
         for _ in range(200):

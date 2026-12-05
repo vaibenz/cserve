@@ -569,7 +569,7 @@ static void conn_handle(worker *w, conn *c) {
         }
         head_done(w, c);
         if (pr != PARSE_OK) {
-            build_error(c, parse_status(pr), 0, 0, NULL);
+            build_error(c, parse_status(pr), 0, req.method == M_HEAD, NULL);
             c->rlen = 0;
             continue;
         }

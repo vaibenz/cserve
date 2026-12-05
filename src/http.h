@@ -51,6 +51,7 @@ typedef struct {
     int has_if_none_match;
 } http_request;
 
+/* On an error result only req->method is set: M_HEAD for a request line starting "HEAD ", else M_OTHER. */
 parse_result http_parse_request(const char *buf, size_t len, http_request *req);
 
 /* Percent decodes src[0..n) into dst. Returns decoded length, or -1 on a bad

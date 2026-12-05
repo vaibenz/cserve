@@ -364,10 +364,15 @@ parse_result http_parse_request(const char *buf, size_t len, http_request *req) 
     size_t skip = 0;
     while (skip + 1 < len && buf[skip] == '\r' && buf[skip + 1] == '\n') skip += 2;
     parse_result pr = parse_head(buf + skip, len - skip, req);
-    if (pr == PARSE_INCOMPLETE && len >= MAX_HEADERS_SIZE) return PARSE_TOO_LARGE;
-    if (pr != PARSE_OK) return pr;
-    req->header_len += skip;
-    return req->header_len > MAX_HEADERS_SIZE ? PARSE_TOO_LARGE : PARSE_OK;
+    if (pr == PARSE_INCOMPLETE && len >= MAX_HEADERS_SIZE) pr = PARSE_TOO_LARGE;
+    if (pr == PARSE_OK) {
+        req->header_len += skip;
+        if (req->header_len > MAX_HEADERS_SIZE) pr = PARSE_TOO_LARGE;
+    }
+    /* An error answer to a HEAD must not carry content either (RFC 9110 section 9.3.2), so the method
+     * is reported even for a head that was refused, too large to look at included. */
+    if (pr < 0) req->method = len - skip >= 5 && memcmp(buf + skip, "HEAD ", 5) == 0 ? M_HEAD : M_OTHER;
+    return pr;
 }
 
 /* Parses a decimal. Returns digits read, or 0. A value past 18 digits saturates at RANGE_POS_MAX

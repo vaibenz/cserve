@@ -43,6 +43,15 @@ static void test_methods(void) {
     CHECK(parse("get /x HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_OK && r.method == M_OTHER);
     CHECK(parse("G(T /x HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse(" / HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);
+    /* A refused HEAD is still known to be one, so its error response leaves out the body. */
+    CHECK(parse("HEAD / HTTP/2.0\r\nHost: a\r\n\r\n", &r) == PARSE_BAD_VERSION && r.method == M_HEAD);
+    CHECK(parse("\r\nHEAD / HTTP/1.1\r\nHost: a b\r\n\r\n", &r) == PARSE_ERROR && r.method == M_HEAD);
+    CHECK(parse("GET / HTTP/2.0\r\nHost: a\r\n\r\n", &r) == PARSE_BAD_VERSION && r.method == M_OTHER);
+    CHECK(parse("HEADX / HTTP/1.1\r\nHost: a b\r\n\r\n", &r) == PARSE_ERROR && r.method == M_OTHER);
+    static char big[MAX_HEADERS_SIZE + 64];
+    memset(big, 'a', sizeof big);
+    memcpy(big, "HEAD / HTTP/1.1\r\nX: ", 20);
+    CHECK(http_parse_request(big, sizeof big, &r) == PARSE_TOO_LARGE && r.method == M_HEAD);
 }
 
 static void test_keep_alive_rules(void) {
