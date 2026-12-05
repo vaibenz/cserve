@@ -704,6 +704,18 @@ class ServerTest(unittest.TestCase):
         conn.response()
         self.assertTrue(conn.is_closed(wait=5.0))  # server runs with -i 2
 
+    def test_idle_connection_is_reaped_on_time_after_a_download(self):
+        # The idle check credited a connection with every byte acknowledged since it was accepted, so one
+        # that had downloaded more than a timeout's worth at 1 KB/s (here 64 KB) and then went quiet counted
+        # as a slow reader and was kept for a second timeout: closed after 4 s instead of 2.
+        conn = self.raw()
+        conn.send(b"GET /big.bin HTTP/1.1\r\nHost: x\r\nRange: bytes=0-65535\r\n\r\n")
+        status, _, body = conn.response()
+        self.assertEqual((status, len(body)), (206, 65536))
+        start = time.monotonic()
+        self.assertTrue(conn.is_closed(wait=6.0))
+        self.assertLess(time.monotonic() - start, 3.5)  # -i 2, swept at least once a second
+
 
 class AttackTest(unittest.TestCase):
     """Resource exhaustion: Slowloris, slow reads, and running out of connections.

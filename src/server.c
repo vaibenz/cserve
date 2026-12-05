@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <netinet/in.h>
+#include <linux/sockios.h> /* SIOCOUTQ */
 #include <linux/tcp.h> /* the kernel tcp_info, which has tcpi_bytes_acked */
 #include <pthread.h>
 #include <signal.h>
@@ -34,6 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/ioctl.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -193,6 +195,20 @@ static int made_progress(conn *c) {
     c->acked = ti.tcpi_bytes_acked;
     c->acked_at = now;
     return progressed;
+}
+
+/*
+ * Whether the connection still has response bytes on their way to the client: in our buffers, in
+ * the file being sent, or in the kernel send queue, not yet acknowledged. Only then can acknowledged
+ * bytes count as the client taking data. Without anything outstanding a connection is idle, whatever
+ * it acknowledged before: the acked count is only read at idle checks, so the first check of an idle
+ * keep alive connection would credit it every byte of its earlier downloads, and a client that had
+ * fetched more than a timeout's worth at MIN_SEND_RATE was kept for a second timeout.
+ */
+static int sending(conn *c) {
+    if (c->wlen > 0 || c->file_fd >= 0) return 1;
+    int queued = 0;
+    return ioctl(c->fd, SIOCOUTQ, &queued) == 0 && queued > 0;
 }
 
 /* ---------- safe file opening ---------- */
@@ -639,7 +655,7 @@ static void sweep_idle(worker *w) {
     }
     while (w->lru_tail && now - w->lru_tail->last_active >= (int64_t)w->cfg->idle_timeout_sec * 1000) {
         conn *c = w->lru_tail;
-        if (made_progress(c)) conn_touch(w, c); /* a slow reader, not an idle one */
+        if (sending(c) && made_progress(c)) conn_touch(w, c); /* a slow reader, not an idle one */
         else conn_close(w, c);
     }
 }
