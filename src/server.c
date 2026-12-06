@@ -278,6 +278,17 @@ static int status_for_errno(int err) {
     }
 }
 
+/* The answer for a file or index that could not be opened. Running out of descriptors (EMFILE for the
+ * process, ENFILE for the host) says nothing about the file: it is there, and a moment later, once other
+ * connections close, it opens. A 500 told the client and any proxy in front that the request itself had
+ * failed, so it was not retried; 503 with Retry-After says the server is briefly out of capacity. */
+static void build_open_error(conn *c, const http_request *req, int head, int err) {
+    if (err == EMFILE || err == ENFILE)
+        build_error(c, 503, req->keep_alive, head, "Retry-After: 1\r\n");
+    else
+        build_error(c, status_for_errno(err), req->keep_alive, head, NULL);
+}
+
 static void build_response(conn *c, const http_request *req) {
     int head = req->method == M_HEAD;
     if (req->method == M_OTHER) {
@@ -309,7 +320,7 @@ static void build_response(conn *c, const http_request *req) {
     while (*rel == '/') rel++;
     if (*rel == '\0') rel = ".";
     int fd = open_beneath(g_root_fd, rel);
-    if (fd < 0) { build_error(c, status_for_errno(errno), req->keep_alive, head, NULL); return; }
+    if (fd < 0) { build_open_error(c, req, head, errno); return; }
 
     struct stat st;
     int is_index = 0;
@@ -345,7 +356,7 @@ static void build_response(conn *c, const http_request *req) {
         if (rlen == 1 && rel[0] == '.') snprintf(ipath, sizeof ipath, "index.html");
         else snprintf(ipath, sizeof ipath, "%s%sindex.html", rel, rel[rlen - 1] == '/' ? "" : "/");
         int idx = open_beneath(g_root_fd, ipath);
-        if (idx < 0) { build_error(c, status_for_errno(errno), req->keep_alive, head, NULL); return; }
+        if (idx < 0) { build_open_error(c, req, head, errno); return; }
         fd = idx;
         is_index = 1;
         if (fstat(fd, &st) < 0) { close(fd); build_error(c, 500, 0, head, NULL); return; }

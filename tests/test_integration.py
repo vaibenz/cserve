@@ -873,6 +873,26 @@ class AttackTest(unittest.TestCase):
         c.request("GET", "/hello.txt")
         self.assertEqual(c.getresponse().status, 200)  # and it recovers once they are released
 
+    def test_out_of_descriptors_answers_503_not_500(self):
+        # A connection accepted before the server ran out asks for a file it cannot open: EMFILE is the
+        # server's momentary state, not the request's fault, so 503 with Retry-After, not a final 500.
+        port, proc = start_server(self.tmp.name + "/www", ["-t", "1"], max_fds=64)
+        self.addCleanup(stop_server, proc)
+        first = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.addCleanup(first.close)
+        held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(100)]
+        time.sleep(0.5)
+        first.sendall(get(port, "/hello.txt"))
+        head = first.recv(4096).split(b"\r\n\r\n")[0].decode()
+        self.assertTrue(head.startswith("HTTP/1.1 503 Service Unavailable"), head)
+        self.assertIn("Retry-After: 1", head)
+        self.assertIn("Connection: keep-alive", head)
+        for s in held:
+            s.close()
+        time.sleep(0.5)
+        first.sendall(get(port, "/hello.txt"))  # the same connection, once descriptors are free again
+        self.assertTrue(first.recv(4096).startswith(b"HTTP/1.1 200 "))
+
     def test_slow_read_is_reaped(self):
         # The reverse attack: request a large file and take it a trickle at a time, 4 KB every 6 s
         # (under 700 B/s), below the 1 KB/s floor. The small receive window is set before
