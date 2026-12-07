@@ -65,6 +65,8 @@ typedef struct conn {
     size_t wlen, woff;         /* response head (or small error body) in wbuf */
     int keep_alive;            /* keep the connection after the current response */
     int eof;                   /* peer has closed its write side */
+    int linger;                /* the response is an error that closes: drain the request first */
+    int lingering;             /* answered and half closed, reading only to discard */
     int64_t last_active;        /* ms, monotonic */
     struct conn *prev, *next;  /* LRU list, most recently active first */
     int64_t head_deadline;     /* ms; meaningful while in the head FIFO */
@@ -265,6 +267,7 @@ static void build_error(conn *c, int status, int keep_alive, int head_only, cons
     c->wlen = (size_t)n;
     c->woff = 0;
     c->keep_alive = keep_alive;
+    c->linger = !keep_alive;
 }
 
 static int status_for_errno(int err) {
@@ -472,6 +475,25 @@ static int conn_read(conn *c) {
     return 0;
 }
 
+/*
+ * Lingering close. An error that closes the connection (a request with a body, a head too large, a
+ * malformed one) is answered as soon as the head is in, while the client may still be sending the rest.
+ * close() with received bytes unread makes the kernel send a reset instead of a FIN, and a client that
+ * sends its whole request before it reads, as most do, then gets ECONNRESET on its send and never sees
+ * the answer. So the write side is shut first, which delivers the answer and a FIN, and whatever else
+ * arrives is read and thrown away until the client closes. The connection is not touched while it
+ * lingers, so the idle sweep ends it one idle timeout after its request at the latest.
+ * Returns 0 to keep draining on the next event, -1 once the client has closed (or on an error).
+ */
+static int conn_drain(conn *c) {
+    for (;;) {
+        ssize_t n = read(c->fd, c->rbuf, RBUF_SIZE);
+        if (n > 0) continue;
+        if (n < 0 && errno == EINTR) continue;
+        return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
+    }
+}
+
 /* One send of buffered bytes: >0 sent, TLS_WANT if the socket would block, -1 on error. */
 static ssize_t conn_send(conn *c, const char *p, size_t n, int more) {
     if (c->ssl) return tls_write(c->ssl, p, n);
@@ -550,6 +572,10 @@ static int parse_status(parse_result pr) {
  * The loop also handles pipelined requests: several requests may sit in rbuf.
  */
 static void conn_handle(worker *w, conn *c) {
+    if (c->lingering) { /* not touched either: see conn_drain */
+        if (conn_drain(c) < 0) conn_close(w, c);
+        return;
+    }
     /* While a response is going out, events do not count as activity: only the rate at which
      * the client takes data does, judged by the sweep (see made_progress). Otherwise a client
      * reading a trickle, or sending a byte now and then, could hold the connection forever. */
@@ -566,7 +592,18 @@ static void conn_handle(worker *w, conn *c) {
             if (r < 0) { conn_close(w, c); return; }
             if (r == 0) return; /* wait for EPOLLOUT */
             w->responses++;
-            if (!c->keep_alive) { conn_close(w, c); return; }
+            if (!c->keep_alive) {
+                /* A TLS connection still just closes: its close_notify goes out in tls_close, and
+                 * shutting the socket underneath OpenSSL first would cut it off. */
+                if (!c->linger || c->ssl || c->eof || shutdown(c->fd, SHUT_WR) < 0) {
+                    conn_close(w, c);
+                    return;
+                }
+                c->lingering = 1;
+                c->rlen = 0;
+                if (conn_drain(c) < 0) conn_close(w, c);
+                return;
+            }
         }
         if (!c->eof && c->rlen < RBUF_SIZE && conn_read(c) < 0) { conn_close(w, c); return; }
         if (c->rlen == 0) { if (c->eof) conn_close(w, c); return; }

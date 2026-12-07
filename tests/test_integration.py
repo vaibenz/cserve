@@ -433,6 +433,21 @@ class ServerTest(unittest.TestCase):
         status, headers, _ = conn.response()
         self.assertEqual((status, headers["connection"]), (405, "close"))
 
+    def test_error_that_closes_reaches_a_client_still_sending(self):
+        # The server answers as soon as it has the head, then closes. A client that sends the whole
+        # request before it reads, as most do, is still sending: closing with its bytes unread made the
+        # kernel answer with a reset, and the client got ECONNRESET instead of the 405, 400 or 431.
+        body = b"x" * (4 * 1024 * 1024)
+        for request, expected in [
+                (b"POST /hello.txt HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(body) + body, 405),
+                (b"GET /hello.txt HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(body) + body, 400),
+                (b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: " + body + b"\r\n\r\n", 431)]:
+            conn = self.raw()
+            conn.send(request)
+            status, headers, _ = conn.response()
+            self.assertEqual((status, headers["connection"]), (expected, "close"))
+            self.assertTrue(conn.is_closed())
+
     def test_header_too_large(self):
         conn = self.raw()
         conn.send(b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: " + b"a" * 10000 + b"\r\n\r\n")
