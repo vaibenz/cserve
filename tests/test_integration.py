@@ -882,6 +882,11 @@ class AttackTest(unittest.TestCase):
         self.addCleanup(first.close)
         held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(100)]
         time.sleep(0.5)
+        # start_server's readiness probe can still be open in the server while the 100 fill it up; when its
+        # close is seen, that descriptor is free again and the file opens (a 200). A few late connections
+        # take it back, so the server is out of descriptors for certain when the request arrives.
+        held += [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(10)]
+        time.sleep(0.5)
         first.sendall(get(port, "/hello.txt"))
         head = first.recv(4096).split(b"\r\n\r\n")[0].decode()
         self.assertTrue(head.startswith("HTTP/1.1 503 Service Unavailable"), head)
