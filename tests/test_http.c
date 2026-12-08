@@ -104,6 +104,11 @@ static void test_absolute_form(void) {
           strcmp(r.path, "/../etc/passwd") == 0); /* still refused later by http_path_is_safe */
     CHECK(parse("GET http:///a HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR); /* no authority */
     CHECK(parse("GET http:// HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR);
+    /* RFC 9110 section 4.2.1: an empty host is invalid, even with a port after it. */
+    CHECK(parse("GET http://:80/a HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET https://:/a HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET http://:80 HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET http://x:/a HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_OK); /* an empty port is fine */
     CHECK(parse("GET ftp://x/a HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR); /* other schemes */
     CHECK(parse("GET x/a HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET http://x/%zz HTTP/1.1\r\nHost: x\r\n\r\n", &r) == PARSE_ERROR);

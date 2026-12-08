@@ -225,6 +225,9 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
         /* The authority stands in for Host (RFC 9112 section 3.2.2), so it is held to the same shape:
          * host[:port]. Userinfo ("http://user@x/") is refused too, as RFC 9110 section 4.2.4 advises. */
         if (!is_host_value(target + skip, a - skip)) return PARSE_ERROR;
+        /* A port alone is not an authority: RFC 9110 section 4.2.1 says an "http" or "https" URI with an
+         * empty host is invalid and MUST be rejected, so "http://:80/x" is a 400 like "http:///x". */
+        if (target[skip] == ':') return PARSE_ERROR;
         target += a;
         target_len -= a;
         empty_path = target_len == 0 || target[0] != '/';
