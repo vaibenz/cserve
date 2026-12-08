@@ -404,6 +404,7 @@ static void build_response(conn *c, const http_request *req) {
         c->wlen = (size_t)n;
         c->woff = 0;
         c->keep_alive = req->keep_alive;
+        c->linger = !req->keep_alive;
         return;
     }
 
@@ -449,6 +450,10 @@ static void build_response(conn *c, const http_request *req) {
     c->wlen = (size_t)n;
     c->woff = 0;
     c->keep_alive = req->keep_alive;
+    /* A good answer that closes (HTTP/1.0, or "Connection: close") lingers like an error does: a client
+     * that sent more after its request, say a pipelined one, would otherwise get a reset the moment the
+     * last byte is queued, and the reset throws away whatever the kernel still holds for it. */
+    c->linger = !req->keep_alive;
     if (head || length == 0) {
         close(fd);
     } else {
@@ -478,6 +483,7 @@ static int conn_read(conn *c) {
 /*
  * Lingering close. An error that closes the connection (a request with a body, a head too large, a
  * malformed one) is answered as soon as the head is in, while the client may still be sending the rest.
+ * A good answer that closes is no different once the client sends anything after its request.
  * close() with received bytes unread makes the kernel send a reset instead of a FIN, and a client that
  * sends its whole request before it reads, as most do, then gets ECONNRESET on its send and never sees
  * the answer. So the write side is shut first, which delivers the answer and a FIN, and whatever else

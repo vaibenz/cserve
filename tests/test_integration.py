@@ -448,6 +448,31 @@ class ServerTest(unittest.TestCase):
             self.assertEqual((status, headers["connection"]), (expected, "close"))
             self.assertTrue(conn.is_closed())
 
+    def test_connection_close_download_reaches_a_client_that_sends_more(self):
+        # The same reset after a good answer: a client asks for a large file with "Connection: close" and
+        # then sends more (a pipelined request it will retry elsewhere). The server closed its socket the
+        # moment the last byte was queued, with those bytes unread, so the kernel sent a reset and threw
+        # away the megabytes still queued for the client, which saw ECONNRESET partway through.
+        conn = self.raw()
+        conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        conn.send(b"GET /big.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        data = b""
+        while len(data) < 65536:
+            data += conn.sock.recv(16384)
+        conn.send(b"GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        conn.sock.settimeout(10.0)
+        while True:
+            try:
+                chunk = conn.sock.recv(65536)
+            except ConnectionResetError:
+                self.fail("reset after %d of %d bytes" % (len(data), len(self.big)))
+            if not chunk:
+                break
+            data += chunk
+        head, body = data.split(b"\r\n\r\n", 1)
+        self.assertIn(b"Connection: close", head)
+        self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(self.big).digest())
+
     def test_header_too_large(self):
         conn = self.raw()
         conn.send(b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: " + b"a" * 10000 + b"\r\n\r\n")
