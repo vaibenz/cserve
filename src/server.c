@@ -392,6 +392,17 @@ static void build_response(conn *c, const http_request *req) {
         build_error(c, 412, req->keep_alive, head, NULL);
         return;
     }
+    /* Without If-Match, If-Unmodified-Since does the same job by date (RFC 9110 section 13.1.4): a file
+     * modified after it fails with 412. It was ignored, so a range was served from a newer file. A value
+     * that is not a date is ignored, as the RFC requires; the real mtime is compared, not the clamped one. */
+    if (!req->has_if_match && req->if_unmodified_since[0]) {
+        long long since = http_parse_date(req->if_unmodified_since);
+        if (since >= 0 && mtime > since) {
+            close(fd);
+            build_error(c, 412, req->keep_alive, head, NULL);
+            return;
+        }
+    }
 
     /* Conditional GET (RFC 9110 section 13): If-None-Match wins over If-Modified-Since, even when
      * the parser dropped it (empty, too long, or sent twice). Then nothing can match and the file is

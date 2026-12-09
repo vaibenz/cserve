@@ -330,6 +330,8 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
         } else if (ieq(p, name_len, "If-Match")) {
             copy_value(req->if_match, sizeof req->if_match, v, v_len, &seen, 16);
             req->has_if_match = 1;
+        } else if (ieq(p, name_len, "If-Unmodified-Since")) {
+            copy_value(req->if_unmodified_since, sizeof req->if_unmodified_since, v, v_len, &seen, 32);
         } else if (ieq(p, name_len, "If-Range")) {
             copy_value(req->if_range, sizeof req->if_range, v, v_len, &seen, 8);
             req->has_if_range = 1;

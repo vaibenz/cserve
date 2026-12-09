@@ -707,6 +707,28 @@ class ServerTest(unittest.TestCase):
             c.send(f"GET /hello.txt HTTP/1.1\r\nHost: a\r\n{im}\r\n\r\n".encode())
             self.assertEqual(c.response()[0], 412, im[:40])
 
+    def test_if_unmodified_since(self):
+        # The date form of If-Match: a file modified after the date fails with 412 instead of handing
+        # out a range of the newer file. It used to be ignored.
+        path = os.path.join(self.root, "dated.txt")
+        with open(path, "w") as f:
+            f.write("hello world\n")
+        os.utime(path, (time.time() - 60, time.time() - 60))
+        lm = self.fetch("/dated.txt")[0].getheader("Last-Modified")
+        when = email.utils.parsedate_to_datetime(lm).timestamp()
+        r, body = self.fetch("/dated.txt", Range="bytes=0-4", **{"If-Unmodified-Since": lm})
+        self.assertEqual((r.status, body), (206, b"hello"))
+        later = email.utils.formatdate(when + 30, usegmt=True)
+        self.assertEqual(self.fetch("/dated.txt", **{"If-Unmodified-Since": later})[0].status, 200)
+        earlier = email.utils.formatdate(when - 1, usegmt=True)
+        r, _ = self.fetch("/dated.txt", Range="bytes=0-4", **{"If-Unmodified-Since": earlier})
+        self.assertEqual(r.status, 412)
+        # Not a date: ignored (RFC 9110 section 13.1.4). With If-Match sent, the date is not looked at.
+        self.assertEqual(self.fetch("/dated.txt", **{"If-Unmodified-Since": "yesterday"})[0].status, 200)
+        etag = self.fetch("/dated.txt")[0].getheader("ETag")
+        r, _ = self.fetch("/dated.txt", **{"If-Match": etag, "If-Unmodified-Since": earlier})
+        self.assertEqual(r.status, 200)
+
     def test_if_range(self):
         path = os.path.join(self.root, "settled.txt")
         with open(path, "w") as f:

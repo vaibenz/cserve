@@ -473,6 +473,9 @@ static void test_conditional_helpers(void) {
     CHECK(strcmp(r.if_match, "\"a\"") == 0 && r.has_if_match);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Match: \"a\"\r\nIf-Match: \"a\"\r\n\r\n", &r) == PARSE_OK);
     CHECK(r.if_match[0] == 0 && r.has_if_match);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Unmodified-Since: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n", &r) ==
+          PARSE_OK);
+    CHECK(strcmp(r.if_unmodified_since, "Sun, 06 Nov 1994 08:49:37 GMT") == 0);
 }
 
 int main(void) {

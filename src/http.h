@@ -53,6 +53,7 @@ typedef struct {
      * file is not sent (412) rather than sent as if the client had asked for no particular version. */
     char if_match[MAX_ETAGS_LEN];
     int has_if_match;
+    char if_unmodified_since[MAX_DATE_LEN];
 } http_request;
 
 /* On an error result only req->method is set: M_HEAD for a request line starting "HEAD ", else M_OTHER. */
