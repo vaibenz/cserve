@@ -49,6 +49,10 @@ typedef struct {
     int has_if_range;
     /* The same for If-None-Match: once sent, If-Modified-Since is ignored (RFC 9110 section 13.1.3). */
     int has_if_none_match;
+    /* If-Match, and whether it was sent at all: one that was sent but dropped cannot be checked, so the
+     * file is not sent (412) rather than sent as if the client had asked for no particular version. */
+    char if_match[MAX_ETAGS_LEN];
+    int has_if_match;
 } http_request;
 
 /* On an error result only req->method is set: M_HEAD for a request line starting "HEAD ", else M_OTHER. */
@@ -91,6 +95,9 @@ int http_format_date(char *out, size_t outsz, long long t);
 
 /* If-None-Match: 1 if etag is listed (weak comparison) or the list is "*". */
 int http_etag_matches(const char *list, const char *etag);
+/* If-Match: the same, but with strong comparison (RFC 9110 section 8.8.3.2): a weak tag in the list, or
+ * a weak etag, never matches. A malformed list matches nothing. */
+int http_etag_matches_strong(const char *list, const char *etag);
 
 const char *http_mime_type(const char *path);
 const char *http_status_text(int status);

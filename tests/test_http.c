@@ -448,6 +448,12 @@ static void test_conditional_helpers(void) {
     CHECK(!http_etag_matches("\"abc\" \"x\"", "\"abc\""));
     CHECK(!http_etag_matches("\"abc\", \"x", "\"abc\""));    /* unterminated later tag */
     CHECK(http_etag_matches(" \"x\" , \"abc\" ,", "\"abc\"")); /* OWS and empty elements are fine */
+    /* If-Match compares strongly: a weak tag on either side never matches. */
+    CHECK(http_etag_matches_strong("\"x\", \"abc\"", "\"abc\""));
+    CHECK(http_etag_matches_strong("*", "\"abc\""));
+    CHECK(!http_etag_matches_strong("W/\"abc\"", "\"abc\""));
+    CHECK(!http_etag_matches_strong("\"abc\"", "W/\"abc\""));
+    CHECK(!http_etag_matches_strong("\"abc\"junk", "\"abc\""));
     http_request r;
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nRange: bytes=1-2\r\nIf-None-Match: \"e\"\r\n\r\n", &r) == PARSE_OK);
     CHECK(strcmp(r.range, "bytes=1-2") == 0 && strcmp(r.if_none_match, "\"e\"") == 0 && r.if_range[0] == 0);
@@ -462,6 +468,11 @@ static void test_conditional_helpers(void) {
     CHECK(!r.has_if_none_match);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-None-Match: \"a\"\r\nIf-None-Match: \"b\"\r\n\r\n", &r) == PARSE_OK);
     CHECK(r.if_none_match[0] == 0 && r.has_if_none_match);
+    CHECK(!r.has_if_match);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Match: \"a\"\r\n\r\n", &r) == PARSE_OK);
+    CHECK(strcmp(r.if_match, "\"a\"") == 0 && r.has_if_match);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Match: \"a\"\r\nIf-Match: \"a\"\r\n\r\n", &r) == PARSE_OK);
+    CHECK(r.if_match[0] == 0 && r.has_if_match);
 }
 
 int main(void) {

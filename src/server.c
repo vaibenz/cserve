@@ -383,6 +383,16 @@ static void build_response(conn *c, const http_request *req) {
         return;
     }
 
+    /* If-Match comes first (RFC 9110 section 13.2.2). A download manager resuming with a Range sends it
+     * to make sure the bytes it gets are from the version it already holds; it used to be ignored, so a
+     * file replaced in between was spliced onto the old part as a 206. Our tags are strong, so a weak
+     * tag in the list never matches, and a list sent but dropped by the parser cannot be checked. */
+    if (req->has_if_match && !(req->if_match[0] && http_etag_matches_strong(req->if_match, etag))) {
+        close(fd);
+        build_error(c, 412, req->keep_alive, head, NULL);
+        return;
+    }
+
     /* Conditional GET (RFC 9110 section 13): If-None-Match wins over If-Modified-Since, even when
      * the parser dropped it (empty, too long, or sent twice). Then nothing can match and the file is
      * sent: falling back to the date would answer 304 to a client whose tags all name other versions. */

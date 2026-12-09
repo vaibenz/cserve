@@ -682,6 +682,31 @@ class ServerTest(unittest.TestCase):
             c.send(f"GET /hello.txt HTTP/1.1\r\nHost: a\r\n{inm}\r\nIf-Modified-Since: {lm}\r\n\r\n".encode())
             self.assertEqual(c.response()[0], 200, inm[:40])
 
+    def test_if_match(self):
+        # A resumed download sends If-Match with the ETag of the part it holds. It used to be ignored,
+        # so a file replaced in between had its new bytes spliced onto the old part as a 206.
+        r, _ = self.fetch("/hello.txt")
+        etag = r.getheader("ETag")
+        r, body = self.fetch("/hello.txt", Range="bytes=0-4", **{"If-Match": etag})
+        self.assertEqual((r.status, body), (206, b"hello"))
+        for ok in ('"stale", ' + etag, "*"):
+            self.assertEqual(self.fetch("/hello.txt", **{"If-Match": ok})[0].status, 200, ok)
+        # A tag of another version, a weak tag (If-Match compares strongly) and a malformed list fail.
+        for bad in ('"stale"', "W/" + etag, etag + "junk", '"stale", *'):
+            r, body = self.fetch("/hello.txt", Range="bytes=0-4", **{"If-Match": bad})
+            self.assertEqual(r.status, 412, bad)
+        # A HEAD gets the 412 with no body, and the connection is kept.
+        c = self.raw()
+        c.send(b'HEAD /hello.txt HTTP/1.1\r\nHost: a\r\nIf-Match: "stale"\r\n\r\n')
+        self.assertEqual(c.response(head_only=True)[0], 412)
+        c.send(b"GET /hello.txt HTTP/1.1\r\nHost: a\r\n\r\n")
+        self.assertEqual(c.response()[0], 200)
+        # One the parser drops (sent twice, empty, or too long) cannot be checked, so it fails too.
+        for im in [f"If-Match: {etag}\r\nIf-Match: {etag}", "If-Match:", 'If-Match: "' + "x" * 600 + '"']:
+            c = self.raw()
+            c.send(f"GET /hello.txt HTTP/1.1\r\nHost: a\r\n{im}\r\n\r\n".encode())
+            self.assertEqual(c.response()[0], 412, im[:40])
+
     def test_if_range(self):
         path = os.path.join(self.root, "settled.txt")
         with open(path, "w") as f:

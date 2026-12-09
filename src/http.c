@@ -327,6 +327,9 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
             req->has_if_none_match = 1;
         } else if (ieq(p, name_len, "If-Modified-Since")) {
             copy_value(req->if_modified_since, sizeof req->if_modified_since, v, v_len, &seen, 4);
+        } else if (ieq(p, name_len, "If-Match")) {
+            copy_value(req->if_match, sizeof req->if_match, v, v_len, &seen, 16);
+            req->has_if_match = 1;
         } else if (ieq(p, name_len, "If-Range")) {
             copy_value(req->if_range, sizeof req->if_range, v, v_len, &seen, 8);
             req->has_if_range = 1;
@@ -541,7 +544,8 @@ long long http_parse_date(const char *v) {
     return checked_time(wday, read_num(d + 1, 2, 0), month_at(d + 4), year, clock_at(d + 11));
 }
 
-int http_etag_matches(const char *list, const char *etag) {
+static int etag_matches(const char *list, const char *etag, int strong) {
+    if (strong && etag[0] == 'W' && etag[1] == '/') return 0; /* a weak etag never matches strongly */
     const char *e = etag[0] == 'W' && etag[1] == '/' ? etag + 2 : etag; /* weak comparison */
     size_t elen = strlen(e);
     /* "*" is the whole value or nothing (RFC 9110 section 13.1.2): "*, \"x\"" or "*abc" is malformed,
@@ -560,16 +564,21 @@ int http_etag_matches(const char *list, const char *etag) {
     for (;;) {
         while (is_ows(*p) || *p == ',') p++;
         if (*p == '\0') return matched;
-        if (p[0] == 'W' && p[1] == '/') p += 2;
+        int weak = p[0] == 'W' && p[1] == '/';
+        if (weak) p += 2;
         if (*p != '"') return 0; /* malformed list: no match, so the full response is sent */
         const char *q = strchr(p + 1, '"');
         if (!q) return 0;
-        if ((size_t)(q + 1 - p) == elen && memcmp(p, e, elen) == 0) matched = 1;
+        if (!(strong && weak) && (size_t)(q + 1 - p) == elen && memcmp(p, e, elen) == 0) matched = 1;
         p = q + 1;
         while (is_ows(*p)) p++;
         if (*p != ',' && *p != '\0') return 0; /* a tag must be followed by a comma or the end */
     }
 }
+
+int http_etag_matches(const char *list, const char *etag) { return etag_matches(list, etag, 0); }
+
+int http_etag_matches_strong(const char *list, const char *etag) { return etag_matches(list, etag, 1); }
 
 const char *http_mime_type(const char *path) {
     const char *slash = strrchr(path, '/');
@@ -608,6 +617,7 @@ const char *http_status_text(int status) {
     case 405: return "Method Not Allowed";
     case 408: return "Request Timeout";
     case 414: return "URI Too Long";
+    case 412: return "Precondition Failed";
     case 416: return "Range Not Satisfiable";
     case 431: return "Request Header Fields Too Large";
     case 500: return "Internal Server Error";
