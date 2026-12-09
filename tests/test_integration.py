@@ -1183,6 +1183,18 @@ class OptionsTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn(b"usage", r.stderr, args)
 
+    def test_a_refused_option_is_named_with_its_value(self):
+        # Only the usage text was printed, so "-t 2000" left the user to guess which option was wrong.
+        for args, opt in ((["-p", "65536"], b"-p wants a port"), (["-t", "2000"], b"-t wants a number of threads"),
+                          (["-i", "0"], b"-i wants a whole number of seconds"), (["-m", "lots"], b"-m wants")):
+            r = self.run_binary(args + ["-r", "/nonexistent"])
+            self.assertEqual(r.returncode, 2, args)
+            self.assertIn(opt, r.stderr, args)
+            self.assertIn(("'" + args[1] + "'").encode(), r.stderr, args)
+        r = self.run_binary(["-c", "cert.pem", "-r", "/nonexistent"])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(b"-c and -k go together", r.stderr)
+
     def test_stray_arguments_are_refused(self):
         # A root given without -r used to be ignored, and ./www served in its place.
         for args in (["/srv/site"], ["-p", "8080", "extra"], ["-q", "-t", "2", "www", "-i", "5"]):

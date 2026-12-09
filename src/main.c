@@ -37,6 +37,14 @@ static int positive_int(const char *s) {
     return (int)v;
 }
 
+/* Names the option and the value that was refused, then prints the usage. A bare usage text used to be the
+ * only answer, so "-t 2000" or "-p 70000" left the user to guess which of several options was wrong and why. */
+static int refuse(const char *prog, int opt, const char *value, const char *want) {
+    fprintf(stderr, "%s: -%c wants %s, not '%s'\n", prog, opt, want, value);
+    usage(prog);
+    return 2;
+}
+
 int main(int argc, char **argv) {
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
     server_config cfg = {.root = "./www", .port = 8080, .threads = cpus > 0 ? (int)cpus : 1,
@@ -45,12 +53,28 @@ int main(int argc, char **argv) {
     int opt;
     while ((opt = getopt(argc, argv, "p:r:t:i:H:m:c:k:qh")) != -1) {
         switch (opt) {
-        case 'p': cfg.port = positive_int(optarg); break;
+        case 'p':
+            cfg.port = positive_int(optarg);
+            if (cfg.port <= 0 || cfg.port > 65535) return refuse(argv[0], opt, optarg, "a port from 1 to 65535");
+            break;
         case 'r': cfg.root = optarg; break;
-        case 't': cfg.threads = positive_int(optarg); break;
-        case 'i': cfg.idle_timeout_sec = positive_int(optarg); break;
-        case 'H': cfg.header_timeout_sec = positive_int(optarg); break;
-        case 'm': cfg.max_conns = positive_int(optarg); break;
+        case 't':
+            cfg.threads = positive_int(optarg);
+            if (cfg.threads <= 0 || cfg.threads > 1024)
+                return refuse(argv[0], opt, optarg, "a number of threads from 1 to 1024");
+            break;
+        case 'i':
+            if ((cfg.idle_timeout_sec = positive_int(optarg)) <= 0)
+                return refuse(argv[0], opt, optarg, "a whole number of seconds, at least 1");
+            break;
+        case 'H':
+            if ((cfg.header_timeout_sec = positive_int(optarg)) <= 0)
+                return refuse(argv[0], opt, optarg, "a whole number of seconds, at least 1");
+            break;
+        case 'm':
+            if ((cfg.max_conns = positive_int(optarg)) <= 0)
+                return refuse(argv[0], opt, optarg, "a whole number of connections, at least 1");
+            break;
         case 'c': cfg.tls_cert = optarg; break;
         case 'k': cfg.tls_key = optarg; break;
         case 'q': cfg.quiet = 1; break;
@@ -65,11 +89,12 @@ int main(int argc, char **argv) {
         usage(argv[0]);
         return 2;
     }
-    if (cfg.port <= 0 || cfg.port > 65535 || cfg.threads <= 0 || cfg.threads > 1024 ||
-        cfg.idle_timeout_sec <= 0 || cfg.header_timeout_sec <= 0 || cfg.max_conns <= 0 ||
-        !cfg.tls_cert != !cfg.tls_key) {
+    if (!cfg.tls_cert != !cfg.tls_key) {
+        fprintf(stderr, "%s: -c and -k go together, a certificate needs its key\n", argv[0]);
         usage(argv[0]);
         return 2;
     }
+    /* The default thread count is the CPU count, which can pass the 1024 that -t allows on a large host. */
+    if (cfg.threads > 1024) cfg.threads = 1024;
     return server_run(&cfg);
 }
