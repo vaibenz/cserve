@@ -122,7 +122,7 @@ make
 ./cserve -h                                            # all options
 ```
 
-Options: `-t` worker threads, `-i` idle timeout, `-H` request head deadline, `-m` connection cap, `-c`/`-k` certificate and key. A value that cannot work (`-t 2000`, `-p 80x`, a `-c` without its `-k`) is refused before the server starts, with the option and the value named.
+Options: `-t` worker threads, `-i` idle timeout, `-H` request head deadline, `-m` connection cap, `-c`/`-k` certificate and key. A value that cannot work (`-t 2000`, `-p 80x`, a `-c` without its `-k`) is refused before the server starts, with the option and the value named. So is a port another server already listens on: `SO_REUSEPORT` would otherwise let a second `cserve` join the port quietly and take half its connections.
 
 ## Tests
 

@@ -1210,6 +1210,31 @@ class OptionsTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn(b"usage", r.stderr, args)
 
+    def test_a_port_already_served_is_refused(self):
+        # Every listener sets SO_REUSEPORT, so a second instance on the same port used to start without
+        # a word and take about half of the new connections, answering them from its own root.
+        with tempfile.TemporaryDirectory() as root:
+            port, proc = start_server(root, [])
+            try:
+                r = self.run_binary(["-p", str(port), "-r", root])
+            finally:
+                stop_server(proc)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(b"cannot listen on port %d" % port, r.stderr)
+            # Once the first one has stopped, the port can be served again, TIME_WAIT left by its
+            # connections and all.
+            proc = subprocess.Popen([BINARY, "-p", str(port), "-r", root, "-q"], stderr=subprocess.PIPE)
+            try:
+                for _ in range(100):
+                    try:
+                        socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                self.assertIsNone(proc.poll())
+            finally:
+                stop_server(proc)
+
     def test_largest_connection_cap_does_not_overflow(self):
         # The per worker share used to be computed as (max + threads - 1) / threads.
         with tempfile.TemporaryDirectory() as root:

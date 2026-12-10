@@ -770,6 +770,28 @@ static int make_listener(int port) {
     return fd;
 }
 
+/*
+ * SO_REUSEPORT lets any socket of the same user that also sets it bind the port, so a second cserve
+ * started on a port already served (a stale instance, a typo in -p) used to start quietly and take
+ * about half of the new connections, serving them from its own root. A socket without SO_REUSEPORT
+ * cannot join such a group, so one is bound first, before the workers' listeners, and fails with
+ * EADDRINUSE if anything is already listening there. SO_REUSEADDR still lets a restart bind while old
+ * connections sit in TIME_WAIT. Returns 0, or -1 with errno set.
+ */
+static int port_is_free(int port) {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port),
+                               .sin_addr.s_addr = htonl(INADDR_ANY)};
+    int r = bind(fd, (struct sockaddr *)&addr, sizeof addr);
+    int err = errno;
+    close(fd);
+    errno = err;
+    return r;
+}
+
 int server_run(const server_config *cfg) {
     if (!realpath(cfg->root, g_root_real)) { perror(cfg->root); return 1; }
     g_root_len = strlen(g_root_real);
@@ -789,6 +811,10 @@ int server_run(const server_config *cfg) {
      * and "-m 1 -t 8" hold 8. A worker needs a share of at least one, so there are never more workers
      * than connections. */
     int threads = cfg->threads < cfg->max_conns ? cfg->threads : cfg->max_conns;
+    if (port_is_free(cfg->port) < 0) {
+        fprintf(stderr, "cserve: cannot listen on port %d: %s\n", cfg->port, strerror(errno));
+        return 1;
+    }
     worker *workers = calloc((size_t)threads, sizeof *workers);
     if (!workers) return 1;
     for (int i = 0; i < threads; i++) {
