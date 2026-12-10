@@ -368,6 +368,19 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
  * them, and towards MAX_HEADERS_SIZE, so a stream of CRLFs cannot hold a
  * connection open without ever sending a request.
  */
+
+/* 1 if the request line starts with a method and a space and then a target of at least MAX_PATH_LEN
+ * bytes, looking no further than the head limit. Such a head is too large because of its URI. */
+static int target_too_long(const char *buf, size_t len) {
+    if (len > MAX_HEADERS_SIZE) len = MAX_HEADERS_SIZE;
+    size_t i = 0;
+    while (i < len && i <= 16 && is_tchar(buf[i])) i++;
+    if (i == 0 || i > 16 || i >= len || buf[i] != ' ') return 0;
+    size_t t = ++i;
+    while (i < len && buf[i] != ' ' && buf[i] != '\r' && buf[i] != '\n') i++;
+    return i - t >= MAX_PATH_LEN;
+}
+
 parse_result http_parse_request(const char *buf, size_t len, http_request *req) {
     size_t skip = 0;
     while (skip + 1 < len && buf[skip] == '\r' && buf[skip + 1] == '\n') skip += 2;
@@ -377,6 +390,10 @@ parse_result http_parse_request(const char *buf, size_t len, http_request *req) 
         req->header_len += skip;
         if (req->header_len > MAX_HEADERS_SIZE) pr = PARSE_TOO_LARGE;
     }
+    /* A target too long for the head limit used to get 431 Request Header Fields Too Large, though no
+     * header was at fault: only a target from MAX_PATH_LEN up to the limit got 414. The URI is the
+     * problem either way, so it is 414 URI Too Long (RFC 9110 section 15.5.15), as nginx answers too. */
+    if (pr == PARSE_TOO_LARGE && target_too_long(buf + skip, len - skip)) pr = PARSE_URI_TOO_LONG;
     /* An error answer to a HEAD must not carry content either (RFC 9110 section 9.3.2), so the method
      * is reported even for a head that was refused, too large to look at included. */
     if (pr < 0) req->method = len - skip >= 5 && memcmp(buf + skip, "HEAD ", 5) == 0 ? M_HEAD : M_OTHER;

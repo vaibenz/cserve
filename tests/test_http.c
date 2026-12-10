@@ -226,6 +226,21 @@ static void test_limits(void) {
     memset(uri + n, 'b', MAX_PATH_LEN);
     strcpy(uri + n + MAX_PATH_LEN, " HTTP/1.1\r\nHost: a\r\n\r\n");
     CHECK(parse(uri, &r) == PARSE_URI_TOO_LONG);
+
+    /* A target longer than the whole head limit is still a URI too long, not a header too large, whether
+     * the head never ends inside the limit or ends past it. A long header after a short target stays 431. */
+    static char huge[MAX_HEADERS_SIZE + 64];
+    n = snprintf(huge, sizeof huge, "GET /");
+    memset(huge + n, 'b', sizeof huge - (size_t)n);
+    CHECK(http_parse_request(huge, sizeof huge, &r) == PARSE_URI_TOO_LONG);
+    memcpy(huge, "HEAD /", 6);
+    CHECK(http_parse_request(huge, sizeof huge, &r) == PARSE_URI_TOO_LONG && r.method == M_HEAD);
+    static char ended[MAX_HEADERS_SIZE + 64];
+    n = snprintf(ended, sizeof ended, "\r\nGET /");
+    memset(ended + n, 'b', MAX_HEADERS_SIZE);
+    strcpy(ended + n + MAX_HEADERS_SIZE - 10, " HTTP/1.1\r\nHost: a\r\n\r\n");
+    CHECK(parse(ended, &r) == PARSE_URI_TOO_LONG);
+    CHECK(http_parse_request(big, sizeof big, &r) == PARSE_TOO_LARGE);
 }
 
 static void test_pipelining(void) {

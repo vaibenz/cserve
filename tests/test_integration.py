@@ -478,6 +478,14 @@ class ServerTest(unittest.TestCase):
         conn.send(b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: " + b"a" * 10000 + b"\r\n\r\n")
         self.assertEqual(conn.response()[0], 431)
 
+    def test_target_longer_than_the_head_limit_is_414(self):
+        # The URI is what is too long, so 414, not the 431 for headers it used to get once the target
+        # alone passed the 8 KB head limit (a 3 KB one already got 414).
+        for size in (3000, 10000):
+            conn = self.raw()
+            conn.send(b"GET /" + b"a" * size + b" HTTP/1.1\r\nHost: x\r\n\r\n")
+            self.assertEqual(conn.response()[0], 414, size)
+
     def test_http10_closes_by_default(self):
         conn = self.raw()
         conn.send(b"GET /hello.txt HTTP/1.0\r\n\r\n")
