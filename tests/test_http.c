@@ -421,6 +421,14 @@ static void test_range(void) {
     CHECK(http_parse_range("bytes=-99999999999999999999999999", 1000, &a, &b) == 1 && a == 0 && b == 999);
     CHECK(http_parse_range("bytes=0000000000000000000005-9", 1000, &a, &b) == 1 && a == 5 && b == 9);
     CHECK(http_parse_range("bytes=0-1x", 1000, &a, &b) == 0);
+    /* Empty list elements are ignored (RFC 9110 section 5.6.1.2), so these are each one range. */
+    CHECK(http_parse_range("bytes=0-99,", 1000, &a, &b) == 1 && a == 0 && b == 99);
+    CHECK(http_parse_range("bytes=, 500-", 1000, &a, &b) == 1 && a == 500 && b == 999);
+    CHECK(http_parse_range("bytes=,,-200 , ,", 1000, &a, &b) == 1 && a == 800 && b == 999);
+    CHECK(http_parse_range("bytes=2000-,", 1000, &a, &b) == -1);
+    CHECK(http_parse_range("bytes=,", 1000, &a, &b) == 0);
+    CHECK(http_parse_range("bytes=0-1,,5-6", 1000, &a, &b) == 0); /* still two ranges */
+    CHECK(http_parse_range("bytes=0-1,x", 1000, &a, &b) == 0);
 }
 
 static void test_conditional_helpers(void) {

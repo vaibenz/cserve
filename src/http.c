@@ -421,7 +421,10 @@ int http_parse_range(const char *v, long long size, long long *first, long long 
     /* Range unit names are case insensitive (RFC 9110 section 14.1); other units are ignored. */
     if (strncasecmp(v, "bytes=", 6) != 0) return 0;
     const char *p = v + 6;
-    while (is_ows(*p)) p++;
+    /* The range set is a list, and RFC 9110 section 5.6.1.2 says a recipient MUST parse and ignore a
+     * reasonable number of empty list elements: "bytes=0-99," or "bytes=, 0-99" is one range, not a
+     * malformed value. The 64 byte header limit keeps the number reasonable. */
+    while (is_ows(*p) || *p == ',') p++;
     long long a = -1, b = -1;
     if (*p == '-') { /* suffix: the last b bytes */
         p++;
@@ -431,7 +434,7 @@ int http_parse_range(const char *v, long long size, long long *first, long long 
         if (*p >= '0' && *p <= '9' && !parse_digits(&p, &b)) return 0;
         if (b >= 0 && b < a) return 0; /* "bytes=5-3" is invalid, so the header is ignored */
     }
-    while (is_ows(*p)) p++;
+    while (is_ows(*p) || *p == ',') p++;
     if (*p != '\0') return 0; /* a second range ("0-1,5-6") or trailing junk: send the whole file */
 
     if (a < 0) { /* suffix range */

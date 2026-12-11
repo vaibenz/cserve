@@ -598,7 +598,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((r.status, body), (200, b"hello world\n"))
 
     def test_range_forms(self):
-        cases = {"bytes=0-4": (0, 4), "bytes=6-": (6, 11), "bytes=-3": (9, 11), "bytes=6-1000": (6, 11), "Bytes=0-4": (0, 4)}
+        cases = {"bytes=0-4": (0, 4), "bytes=6-": (6, 11), "bytes=-3": (9, 11), "bytes=6-1000": (6, 11), "Bytes=0-4": (0, 4),
+                 "bytes=0-4,": (0, 4), "bytes=, -3": (9, 11)}  # empty list elements are ignored (RFC 9110 5.6.1.2)
         for spec, (a, b) in cases.items():
             r, body = self.fetch("/hello.txt", Range=spec)
             self.assertEqual(r.status, 206, spec)
