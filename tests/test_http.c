@@ -158,6 +158,11 @@ static void test_host_value(void) {
     /* The right characters in the wrong places: the port is digits only, there is at most one,
      * and brackets only wrap an IPv6 address at the very start. */
     CHECK(parse("GET / HTTP/1.1\r\nHost: a:\r\n\r\n", &r) == PARSE_OK); /* empty port is allowed */
+    /* A port with no host makes a target URI with an empty host, "http://:80/", which must be refused
+     * (RFC 9110 section 4.2.1), as the absolute form "http://:80/x" already was. An empty Host is fine. */
+    CHECK(parse("GET / HTTP/1.1\r\nHost: :80\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: :\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.0\r\nHost: :8080\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET / HTTP/1.1\r\nHost: [2001:db8::7]\r\n\r\n", &r) == PARSE_OK);
     CHECK(parse("GET / HTTP/1.1\r\nHost: [::ffff:10.0.0.1]:80\r\n\r\n", &r) == PARSE_OK);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a:8o\r\n\r\n", &r) == PARSE_ERROR);

@@ -53,7 +53,9 @@ static int is_reg_name_char(char c) {
 }
 
 /* uri-host [ ":" port ] (RFC 3986): a reg-name or IPv4 address, or an IPv6 address in brackets,
- * then an optional colon and a port of digits. The value may be empty. */
+ * then an optional colon and a port of digits. The value may be empty, but a port alone (":80") is
+ * not a host: the target URI it makes, "http://:80/", has an empty host, which RFC 9110 section
+ * 4.2.1 says MUST be rejected. */
 static int is_host_value(const char *v, size_t n) {
     size_t i = 0;
     if (n > 0 && v[0] == '[') {
@@ -81,6 +83,7 @@ static int is_host_value(const char *v, size_t n) {
         }
     }
     if (i == n) return 1;
+    if (i == 0) return 0; /* a port with no host before it */
     if (v[i++] != ':') return 0;
     for (; i < n; i++)
         if (v[i] < '0' || v[i] > '9') return 0;
@@ -223,11 +226,9 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
         while (a < target_len && target[a] != '/' && target[a] != '?' && target[a] != '#') a++;
         if (a == skip) return PARSE_ERROR; /* no authority: "http:///x" */
         /* The authority stands in for Host (RFC 9112 section 3.2.2), so it is held to the same shape:
-         * host[:port]. Userinfo ("http://user@x/") is refused too, as RFC 9110 section 4.2.4 advises. */
+         * host[:port], and a port alone ("http://:80/x") is a 400 like "http:///x". Userinfo
+         * ("http://user@x/") is refused too, as RFC 9110 section 4.2.4 advises. */
         if (!is_host_value(target + skip, a - skip)) return PARSE_ERROR;
-        /* A port alone is not an authority: RFC 9110 section 4.2.1 says an "http" or "https" URI with an
-         * empty host is invalid and MUST be rejected, so "http://:80/x" is a 400 like "http:///x". */
-        if (target[skip] == ':') return PARSE_ERROR;
         target += a;
         target_len -= a;
         empty_path = target_len == 0 || target[0] != '/';
