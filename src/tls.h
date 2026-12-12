@@ -34,7 +34,11 @@ ssize_t tls_read(SSL *ssl, void *buf, size_t len);
 /* Bytes written (may be partial), TLS_WANT, or -1. */
 ssize_t tls_write(SSL *ssl, const void *buf, size_t len);
 
-/* Sends close_notify if possible and frees the session. Never blocks. */
+/* Sends close_notify, before the socket's write side is shut for a lingering close. 0 once it is
+ * written, -1 if it could not be (the socket would block, or an error). Never blocks. */
+int tls_shutdown(SSL *ssl);
+
+/* Sends close_notify if possible, unless tls_shutdown already did, and frees the session. Never blocks. */
 void tls_close(SSL *ssl);
 
 void tls_free_context(SSL_CTX *ctx);

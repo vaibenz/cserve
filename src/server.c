@@ -620,9 +620,11 @@ static void conn_handle(worker *w, conn *c) {
             if (r == 0) return; /* wait for EPOLLOUT */
             w->responses++;
             if (!c->keep_alive) {
-                /* A TLS connection still just closes: its close_notify goes out in tls_close, and
-                 * shutting the socket underneath OpenSSL first would cut it off. */
-                if (!c->linger || c->ssl || c->eof || shutdown(c->fd, SHUT_WR) < 0) {
+                /* A TLS connection lingers too, or a client still sending its body over HTTPS got a reset
+                 * instead of the 405 or 431. Its close_notify goes out first, as the last thing before the
+                 * write side is shut; then the records still arriving are read raw and thrown away. */
+                if (!c->linger || c->eof || (c->ssl && tls_shutdown(c->ssl) < 0) ||
+                    shutdown(c->fd, SHUT_WR) < 0) {
                     conn_close(w, c);
                     return;
                 }

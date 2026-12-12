@@ -1086,6 +1086,25 @@ class TlsTest(unittest.TestCase):
             data += chunk
         self.assertEqual(data.count(b"HTTP/1.1 200 OK"), 3)
 
+    def test_error_that_closes_reaches_a_client_still_sending_over_tls(self):
+        # Over plain HTTP the server drains a client still sending before it closes; over TLS it just
+        # closed, with the client's records unread, so the kernel sent a reset and the client got
+        # EPIPE or ECONNRESET on its send instead of the 405 or 431.
+        body = b"x" * (4 * 1024 * 1024)
+        for request, expected in [
+                (b"POST /hello.txt HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(body) + body, 405),
+                (b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: " + body + b"\r\n\r\n", 431)]:
+            s = self.tls_socket()
+            s.sendall(request)
+            data = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+            self.assertTrue(data.startswith(b"HTTP/1.1 %d " % expected), data[:40])
+            self.assertIn(b"Connection: close\r\n", data)
+
     def test_large_file_integrity_over_tls(self):
         c = self.https()
         c.request("GET", "/big.bin")

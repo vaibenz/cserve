@@ -96,10 +96,18 @@ ssize_t tls_write(SSL *ssl, const void *buf, size_t len) {
 
 void tls_free_context(SSL_CTX *ctx) { SSL_CTX_free(ctx); }
 
+int tls_shutdown(SSL *ssl) {
+    ERR_clear_error();
+    int r = SSL_shutdown(ssl); /* 0: our close_notify is out, the peer's not yet in */
+    ERR_clear_error();
+    return r >= 0 ? 0 : -1;
+}
+
 void tls_close(SSL *ssl) {
     if (!ssl) return;
     ERR_clear_error();
-    if (SSL_is_init_finished(ssl)) SSL_shutdown(ssl); /* one non blocking attempt at close_notify */
+    /* One non blocking attempt at close_notify, unless a lingering close already sent it. */
+    if (SSL_is_init_finished(ssl) && !(SSL_get_shutdown(ssl) & SSL_SENT_SHUTDOWN)) SSL_shutdown(ssl);
     ERR_clear_error();
     SSL_free(ssl);
 }
