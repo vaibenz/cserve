@@ -511,14 +511,16 @@ static long long clock_at(const char *v) {
     return hh * 3600 + mm * 60 + (ss > 59 ? 59 : ss);
 }
 
-/* Checks the calendar date and the weekday it claims, and returns the time, or -1. */
+/* Checks the calendar date and the weekday it claims, and returns the time, or HTTP_DATE_INVALID. The parts
+ * are -1 when they did not parse. */
 static long long checked_time(int wday, int day, int mon, long long year, long long secs) {
     static const int mdays[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (wday < 0 || mon < 1 || day < 1 || year < 0 || secs < 0 || day > mdays[mon - 1]) return -1;
+    if (wday < 0 || mon < 1 || day < 1 || year < 0 || secs < 0 || day > mdays[mon - 1])
+        return HTTP_DATE_INVALID;
     int leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    if (mon == 2 && day == 29 && !leap) return -1;
+    if (mon == 2 && day == 29 && !leap) return HTTP_DATE_INVALID;
     long long days = days_from_civil(year, mon, day);
-    if (((days % 7 + 11) % 7) != wday) return -1; /* 1970-01-01 was a Thursday */
+    if (((days % 7 + 11) % 7) != wday) return HTTP_DATE_INVALID; /* 1970-01-01 was a Thursday */
     return days * 86400 + secs;
 }
 
@@ -533,30 +535,30 @@ long long http_parse_date(const char *v) {
     if (n == 29 && v[3] == ',') {
         if (v[4] != ' ' || v[7] != ' ' || v[11] != ' ' || v[16] != ' ' || v[25] != ' ' ||
             memcmp(v + 26, "GMT", 3) != 0)
-            return -1;
+            return HTTP_DATE_INVALID;
         for (int i = 0; i < 7; i++)
             if (memcmp(v, g_days[i], 3) == 0) wday = i;
         return checked_time(wday, read_num(v + 5, 2, 0), month_at(v + 8), read_num(v + 12, 4, 0),
                             clock_at(v + 17));
     }
     if (n == 24 && v[3] == ' ') {
-        if (v[7] != ' ' || v[10] != ' ' || v[19] != ' ') return -1;
+        if (v[7] != ' ' || v[10] != ' ' || v[19] != ' ') return HTTP_DATE_INVALID;
         for (int i = 0; i < 7; i++)
             if (memcmp(v, g_days[i], 3) == 0) wday = i;
         return checked_time(wday, read_num(v + 8, 2, 1), month_at(v + 4), read_num(v + 20, 4, 0),
                             clock_at(v + 11));
     }
     const char *comma = strchr(v, ',');
-    if (!comma) return -1;
+    if (!comma) return HTTP_DATE_INVALID;
     size_t wl = (size_t)(comma - v);
     for (int i = 0; i < 7; i++)
         if (strlen(g_weekdays[i]) == wl && memcmp(v, g_weekdays[i], wl) == 0) wday = i;
     const char *d = comma + 1; /* " 06-Nov-94 08:49:37 GMT" */
     if (wday < 0 || strlen(d) != 23 || d[0] != ' ' || d[3] != '-' || d[7] != '-' || d[10] != ' ' ||
         d[19] != ' ' || memcmp(d + 20, "GMT", 3) != 0)
-        return -1;
+        return HTTP_DATE_INVALID;
     int yy = read_num(d + 8, 2, 0);
-    if (yy < 0) return -1;
+    if (yy < 0) return HTTP_DATE_INVALID;
     /* A two digit year that would be more than 50 years in the future is the most recent past year
      * with those last two digits (RFC 9110 section 5.6.7). */
     time_t now = time(NULL);

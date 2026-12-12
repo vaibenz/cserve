@@ -397,7 +397,7 @@ static void build_response(conn *c, const http_request *req) {
      * that is not a date is ignored, as the RFC requires; the real mtime is compared, not the clamped one. */
     if (!req->has_if_match && req->if_unmodified_since[0]) {
         long long since = http_parse_date(req->if_unmodified_since);
-        if (since >= 0 && mtime > since) {
+        if (since != HTTP_DATE_INVALID && mtime > since) {
             close(fd);
             build_error(c, 412, req->keep_alive, head, NULL);
             return;
@@ -415,7 +415,7 @@ static void build_response(conn *c, const http_request *req) {
          * Apache does: otherwise "If-Modified-Since: <next year>" would keep getting 304s for a file
          * that changes before then, and a cache holding that date would never see the new version. */
         long long since = http_parse_date(req->if_modified_since);
-        not_modified = since >= 0 && since <= now && mtime <= since;
+        not_modified = since != HTTP_DATE_INVALID && since <= now && mtime <= since;
     }
     if (not_modified) {
         close(fd);

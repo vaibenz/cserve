@@ -434,26 +434,31 @@ static void test_range(void) {
 static void test_conditional_helpers(void) {
     CHECK(http_parse_date("Sun, 06 Nov 1994 08:49:37 GMT") == 784111777LL);
     CHECK(http_parse_date("Thu, 01 Jan 1970 00:00:00 GMT") == 0);
-    CHECK(http_parse_date("Mon, 06 Nov 1994 08:49:37 GMT") == -1); /* wrong weekday */
-    CHECK(http_parse_date("Sun, 06 Nov 1994 08:49:37 UTC") == -1);
+    CHECK(http_parse_date("Mon, 06 Nov 1994 08:49:37 GMT") == HTTP_DATE_INVALID); /* wrong weekday */
+    CHECK(http_parse_date("Sun, 06 Nov 1994 08:49:37 UTC") == HTTP_DATE_INVALID);
     /* The two obsolete forms, which a recipient MUST also accept (RFC 9110 section 5.6.7). */
     CHECK(http_parse_date("Sunday, 06-Nov-94 08:49:37 GMT") == 784111777LL);
     CHECK(http_parse_date("Sun Nov  6 08:49:37 1994") == 784111777LL);
     CHECK(http_parse_date("Tuesday, 29-Feb-00 12:00:00 GMT") == 951825600LL); /* 2000, not 2100 */
     /* "70" is within 50 years ahead, so it is 2070, not 1970 */
     CHECK(http_parse_date("Wednesday, 01-Jan-70 00:00:00 GMT") == 3155760000LL);
-    CHECK(http_parse_date("Thursday, 01-Jan-70 00:00:00 GMT") == -1);
+    CHECK(http_parse_date("Thursday, 01-Jan-70 00:00:00 GMT") == HTTP_DATE_INVALID);
     CHECK(http_parse_date("Thu Jan  1 00:00:00 1970") == 0);
-    CHECK(http_parse_date("Monday, 06-Nov-94 08:49:37 GMT") == -1);  /* wrong weekday */
-    CHECK(http_parse_date("Sun, 06-Nov-94 08:49:37 GMT") == -1);     /* RFC 850 needs the full name */
-    CHECK(http_parse_date("Sunday, 06-Nov-94 08:49:37 UTC") == -1);
-    CHECK(http_parse_date("Sunday, 06-Nov-1994 08:49:37 GMT") == -1);
-    CHECK(http_parse_date("Sun Nov 6 08:49:37 1994") == -1);         /* the day is padded to two */
-    CHECK(http_parse_date("Sun Nov  6 08:49:37 1994 GMT") == -1);
-    CHECK(http_parse_date("Mon Nov  6 08:49:37 1994") == -1);
-    CHECK(http_parse_date("Sun Nov  6 24:49:37 1994") == -1);
-    CHECK(http_parse_date("Sun Nov 6  08:49:37 1994") == -1);
-    CHECK(http_parse_date("Sat, 29 Feb 2025 00:00:00 GMT") == -1);
+    CHECK(http_parse_date("Monday, 06-Nov-94 08:49:37 GMT") == HTTP_DATE_INVALID);  /* wrong weekday */
+    CHECK(http_parse_date("Sun, 06-Nov-94 08:49:37 GMT") == HTTP_DATE_INVALID);     /* RFC 850 needs the full name */
+    CHECK(http_parse_date("Sunday, 06-Nov-94 08:49:37 UTC") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Sunday, 06-Nov-1994 08:49:37 GMT") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Sun Nov 6 08:49:37 1994") == HTTP_DATE_INVALID);         /* the day is padded to two */
+    CHECK(http_parse_date("Sun Nov  6 08:49:37 1994 GMT") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Mon Nov  6 08:49:37 1994") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Sun Nov  6 24:49:37 1994") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Sun Nov 6  08:49:37 1994") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Sat, 29 Feb 2025 00:00:00 GMT") == HTTP_DATE_INVALID);
+    /* Dates before 1970 are dates too, negative ones, and -1 is one of them: an If-Unmodified-Since from
+     * before 1970 was taken for one that does not parse and ignored, so the file was sent, not a 412. */
+    CHECK(http_parse_date("Wed, 31 Dec 1969 23:59:59 GMT") == -1);
+    CHECK(http_parse_date("Sun, 06 Nov 1960 08:49:37 GMT") == -288803423LL);
+    CHECK(http_parse_date("Wed Dec 31 23:59:59 1969") == -1);
     char d[64];
     CHECK(http_format_date(d, sizeof d, 784111777LL) > 0 && strcmp(d, "Sun, 06 Nov 1994 08:49:37 GMT") == 0);
     int roundtrip = 1; /* format then parse, every 37 days and an hour, through 2100 */

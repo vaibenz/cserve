@@ -90,7 +90,9 @@ int http_parse_range(const char *v, long long size, long long *first, long long 
 /* Validators. A strong ETag from the file's identity, size and modification time. */
 int http_format_etag(char *out, size_t outsz, unsigned long long ino, long long size, long long mtime_sec,
                      long mtime_nsec);
-/* IMF-fixdate ("Sun, 06 Nov 1994 08:49:37 GMT"). Returns -1 if it does not parse. */
+/* IMF-fixdate ("Sun, 06 Nov 1994 08:49:37 GMT"). Returns HTTP_DATE_INVALID if it does not parse. A date
+ * before 1970 is negative, and -1 is a date too: "Wed, 31 Dec 1969 23:59:59 GMT". */
+#define HTTP_DATE_INVALID (-0x7fffffffffffffffLL - 1)
 long long http_parse_date(const char *v);
 int http_format_date(char *out, size_t outsz, long long t);
 

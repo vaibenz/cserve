@@ -732,6 +732,11 @@ class ServerTest(unittest.TestCase):
         earlier = email.utils.formatdate(when - 1, usegmt=True)
         r, _ = self.fetch("/dated.txt", Range="bytes=0-4", **{"If-Unmodified-Since": earlier})
         self.assertEqual(r.status, 412)
+        # A date before 1970 is a date too, and every file was modified after it. It was read as a date that
+        # does not parse, -1 above all, which is "Wed, 31 Dec 1969 23:59:59 GMT", and the range was served.
+        for old in ("Wed, 31 Dec 1969 23:59:59 GMT", "Sun, 06 Nov 1960 08:49:37 GMT"):
+            r, _ = self.fetch("/dated.txt", Range="bytes=0-4", **{"If-Unmodified-Since": old})
+            self.assertEqual(r.status, 412, old)
         # Not a date: ignored (RFC 9110 section 13.1.4). With If-Match sent, the date is not looked at.
         self.assertEqual(self.fetch("/dated.txt", **{"If-Unmodified-Since": "yesterday"})[0].status, 200)
         etag = self.fetch("/dated.txt")[0].getheader("ETag")
