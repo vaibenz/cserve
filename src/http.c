@@ -382,6 +382,12 @@ static int target_too_long(const char *buf, size_t len) {
     return i - t >= MAX_PATH_LEN;
 }
 
+int http_starts_head(const char *buf, size_t len) {
+    size_t skip = 0;
+    while (skip + 1 < len && buf[skip] == '\r' && buf[skip + 1] == '\n') skip += 2;
+    return len - skip >= 5 && memcmp(buf + skip, "HEAD ", 5) == 0;
+}
+
 parse_result http_parse_request(const char *buf, size_t len, http_request *req) {
     size_t skip = 0;
     while (skip + 1 < len && buf[skip] == '\r' && buf[skip + 1] == '\n') skip += 2;
@@ -397,7 +403,7 @@ parse_result http_parse_request(const char *buf, size_t len, http_request *req) 
     if (pr == PARSE_TOO_LARGE && target_too_long(buf + skip, len - skip)) pr = PARSE_URI_TOO_LONG;
     /* An error answer to a HEAD must not carry content either (RFC 9110 section 9.3.2), so the method
      * is reported even for a head that was refused, too large to look at included. */
-    if (pr < 0) req->method = len - skip >= 5 && memcmp(buf + skip, "HEAD ", 5) == 0 ? M_HEAD : M_OTHER;
+    if (pr < 0) req->method = http_starts_head(buf, len) ? M_HEAD : M_OTHER;
     return pr;
 }
 

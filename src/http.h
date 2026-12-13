@@ -59,6 +59,10 @@ typedef struct {
 /* On an error result only req->method is set: M_HEAD for a request line starting "HEAD ", else M_OTHER. */
 parse_result http_parse_request(const char *buf, size_t len, http_request *req);
 
+/* 1 if buf, past any empty lines, starts with "HEAD ": the request is a HEAD, though its head may be
+ * refused or never finish. Any answer to it, an error or a 408 included, must carry no content. */
+int http_starts_head(const char *buf, size_t len);
+
 /* Percent decodes src[0..n) into dst. Returns decoded length, or -1 on a bad
  * escape, an encoded NUL byte, or if dst is too small. */
 int http_url_decode(const char *src, size_t n, char *dst, size_t dstsz);

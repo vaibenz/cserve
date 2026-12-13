@@ -723,9 +723,10 @@ static void sweep_idle(worker *w) {
     while (w->head_first && now >= w->head_first->head_deadline) {
         conn *c = w->head_first;
         w->head_timeouts++;
-        /* A best effort 408 on plain HTTP or a finished handshake; then close either way. */
+        /* A best effort 408 on plain HTTP or a finished handshake; then close either way. Like any other
+         * error it has no body when the unfinished head is a HEAD's (RFC 9110 section 9.3.2). */
         if (!c->ssl || c->handshaked) {
-            build_error(c, 408, 0, 0, NULL);
+            build_error(c, 408, 0, http_starts_head(c->rbuf, c->rlen), NULL);
             (void)conn_send(c, c->wbuf, c->wlen, 0);
         }
         conn_close(w, c);

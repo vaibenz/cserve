@@ -52,6 +52,13 @@ static void test_methods(void) {
     memset(big, 'a', sizeof big);
     memcpy(big, "HEAD / HTTP/1.1\r\nX: ", 20);
     CHECK(http_parse_request(big, sizeof big, &r) == PARSE_TOO_LARGE && r.method == M_HEAD);
+    /* A head that never finishes is answered 408 at its deadline, with no body for a HEAD either. */
+    CHECK(http_starts_head("HEAD / HTTP/1.1\r\nHost: a\r\n", 25));
+    CHECK(http_starts_head("\r\n\r\nHEAD ", 9));
+    CHECK(!http_starts_head("HEAD", 4));
+    CHECK(!http_starts_head("HEADX / HTTP/1.1", 16));
+    CHECK(!http_starts_head("GET / HTTP/1.1\r\n", 16));
+    CHECK(!http_starts_head("", 0));
 }
 
 static void test_keep_alive_rules(void) {

@@ -890,6 +890,17 @@ class AttackTest(unittest.TestCase):
         self.assertEqual(status, 408)
         self.assertTrue(conn.is_closed())
 
+    def test_slowloris_408_to_head_has_no_body(self):
+        # Every other error answer to HEAD leaves out its HTML page (RFC 9110 section 9.3.2), but the 408
+        # for a HEAD whose head ran out of time still carried one after its head.
+        conn = self.raw()
+        conn.send(b"HEAD /hello.txt HTTP/1.1\r\nHost: a\r\n")
+        time.sleep(3.5)
+        status, _, _ = conn.response(head_only=True)
+        self.assertEqual(status, 408)
+        self.assertEqual(conn.buf, b"")
+        self.assertTrue(conn.is_closed())  # nothing but the close follows the head
+
     def test_silent_connection_is_closed_at_the_deadline(self):
         conn = self.raw()
         start = time.time()
