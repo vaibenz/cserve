@@ -1179,6 +1179,21 @@ class TlsTest(unittest.TestCase):
         conn.send(get(self.port))
         self.assertTrue(conn.is_closed(wait=3.0))
 
+    def test_client_that_offers_only_http_1_0_is_served(self):
+        # "http/1.0" is a registered ALPN ID and HTTP/1.0 is served, but only "http/1.1" was accepted, so
+        # such a client was refused the handshake. One offering both still gets http/1.1.
+        for offered, chosen in [(["http/1.0"], "http/1.0"), (["http/1.0", "http/1.1"], "http/1.1")]:
+            ctx = ssl.create_default_context(cafile=self.cert)
+            ctx.set_alpn_protocols(offered)
+            s = self.tls_socket(ctx)
+            self.assertEqual(s.selected_alpn_protocol(), chosen, offered)
+            s.sendall(b"GET /hello.txt HTTP/1.0\r\n\r\n")
+            data = b""
+            while chunk := s.recv(65536):
+                data += chunk
+            self.assertTrue(data.startswith(b"HTTP/1.1 200 "), data[:40])
+            self.assertTrue(data.endswith(b"\r\n\r\nhello world\n"), data[-40:])
+
     def test_client_that_only_speaks_h2_is_refused(self):
         ctx = ssl.create_default_context(cafile=self.cert)
         ctx.set_alpn_protocols(["h2"])

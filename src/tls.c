@@ -10,9 +10,11 @@ static int alpn_select(SSL *ssl, const unsigned char **out, unsigned char *outle
                        unsigned int inlen, void *arg) {
     (void)ssl;
     (void)arg;
-    static const unsigned char http11[] = "\x08http/1.1";
+    /* Both HTTP/1 protocol IDs (RFC 7301), 1.1 preferred. HTTP/1.0 is served, so a client that offers only
+     * "http/1.0" must not be refused the handshake as if it spoke something else. */
+    static const unsigned char http1[] = "\x08http/1.1\x08http/1.0";
     unsigned char *sel;
-    if (SSL_select_next_proto(&sel, outlen, http11, sizeof http11 - 1, in, inlen) != OPENSSL_NPN_NEGOTIATED)
+    if (SSL_select_next_proto(&sel, outlen, http1, sizeof http1 - 1, in, inlen) != OPENSSL_NPN_NEGOTIATED)
         return SSL_TLSEXT_ERR_ALERT_FATAL; /* the client only speaks something else, such as h2 */
     *out = sel;
     return SSL_TLSEXT_ERR_OK;
