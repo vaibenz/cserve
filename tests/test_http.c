@@ -142,6 +142,13 @@ static void test_versions_and_headers(void) {
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", &r) == PARSE_ERROR); /* two Hosts */
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nBadHeader\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET / HTTP/1.1\r\nHost : a\r\n\r\n", &r) == PARSE_ERROR);
+    /* "Host : a" fails anyway, for want of a Host, so it does not show the name is checked. A body length
+     * field with a space before its colon is the real case: a parser that read it as an unknown header
+     * would see no body, where another that trims the space reads one, and the body becomes a request. */
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length : 5\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding\t: chunked\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nX(y): z\r\n\r\n", &r) == PARSE_ERROR); /* not a token */
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length:\r\n\r\n", &r) == PARSE_ERROR); /* not 0 */
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\nX: y\r\n\r\n", &r) == PARSE_ERROR);       /* bare LF */
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 12\r\n\r\n", &r) == PARSE_OK &&
