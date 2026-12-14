@@ -239,6 +239,16 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
         if (mlen != 7 || memcmp(line, "OPTIONS", 7) != 0) return PARSE_ERROR;
         empty_path = 1;
         target_len = 0;
+    } else if (mlen == 7 && memcmp(line, "CONNECT", 7) == 0) {
+        /* The authority form ("CONNECT example.com:443 HTTP/1.1", RFC 9112 section 3.2.3) is only for
+         * CONNECT, and is a host and a port, both required. Such a request is well formed, so like
+         * "OPTIONS *" it gets the 405 and Allow of any other method, not a 400 that closes. */
+        const char *colon = memrchr(target, ':', target_len), *bracket = memrchr(target, ']', target_len);
+        if (!colon || (bracket && colon < bracket) || colon + 1 == target + target_len ||
+            !is_host_value(target, target_len))
+            return PARSE_ERROR;
+        empty_path = 1;
+        target_len = 0;
     } else if (target[0] != '/') {
         return PARSE_ERROR; /* neither origin nor absolute form */
     }

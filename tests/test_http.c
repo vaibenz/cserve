@@ -97,6 +97,17 @@ static void test_target(void) {
     CHECK(parse("HEAD * HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("OPTIONS *x HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("OPTIONS ** HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);
+    /* The authority form is only for CONNECT (RFC 9112 section 3.2.3), and needs a host and a port. */
+    CHECK(parse("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n", &r) == PARSE_OK &&
+          r.method == M_OTHER && strcmp(r.path, "/") == 0 && r.keep_alive);
+    CHECK(parse("CONNECT [::1]:443 HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_OK);
+    CHECK(parse("CONNECT example.com HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);   /* no port */
+    CHECK(parse("CONNECT example.com: HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);  /* empty port */
+    CHECK(parse("CONNECT [::1] HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("CONNECT :443 HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);         /* no host */
+    CHECK(parse("CONNECT a:443/x HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);
+    CHECK(parse("CONNECT u@a:443 HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);       /* no userinfo */
+    CHECK(parse("GET example.com:443 HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR);   /* CONNECT only */
 }
 
 /* RFC 9112 section 3.2.2: the absolute form must be accepted and mean the same path. */

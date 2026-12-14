@@ -411,6 +411,13 @@ class ServerTest(unittest.TestCase):
         conn.send(b"OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")
         status, headers, _ = conn.response()
         self.assertEqual((status, headers["allow"]), (405, "GET, HEAD"))
+        # So is CONNECT with its authority form target, which used to get a 400 and lose the connection.
+        conn = self.raw()
+        conn.send(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n"
+                  b"GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        status, headers, _ = conn.response()
+        self.assertEqual((status, headers["allow"]), (405, "GET, HEAD"))
+        self.assertEqual(conn.response()[0], 200)
 
     def test_method_not_allowed_keeps_the_connection_unless_a_body_was_sent(self):
         # A bodyless OPTIONS (a CORS preflight) or DELETE used to close the connection after its 405, so the
