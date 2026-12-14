@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static int failures = 0, checks = 0;
 
@@ -450,6 +451,27 @@ static void test_conditional_helpers(void) {
     /* "70" is within 50 years ahead, so it is 2070, not 1970 */
     CHECK(http_parse_date("Wednesday, 01-Jan-70 00:00:00 GMT") == 3155760000LL);
     CHECK(http_parse_date("Thursday, 01-Jan-70 00:00:00 GMT") == HTTP_DATE_INVALID);
+    /* The 50 year rule counts the whole date, not just the year: 31 December of the year 50 years ahead
+     * is more than 50 years away (unless today is its last second), so it is a date 50 years back, and
+     * 1 January of that year is less than 50 years away, so it stays ahead. */
+    {
+        time_t now = time(NULL);
+        struct tm tm;
+        gmtime_r(&now, &tm);
+        int y = tm.tm_year + 1900;
+        static const char *const wd[] = {"Sunday", "Monday", "Tuesday", "Wednesday",
+                                         "Thursday", "Friday", "Saturday"};
+        struct tm back = {.tm_year = y - 50 - 1900, .tm_mon = 11, .tm_mday = 31, .tm_hour = 23, .tm_min = 59,
+                          .tm_sec = 59};
+        long long t_back = (long long)timegm(&back); /* also sets tm_wday */
+        char v[64];
+        snprintf(v, sizeof v, "%s, 31-Dec-%02d 23:59:59 GMT", wd[back.tm_wday], (y + 50) % 100);
+        CHECK(http_parse_date(v) == t_back);
+        struct tm ahead = {.tm_year = y + 50 - 1900, .tm_mon = 0, .tm_mday = 1};
+        long long t_ahead = (long long)timegm(&ahead);
+        snprintf(v, sizeof v, "%s, 01-Jan-%02d 00:00:00 GMT", wd[ahead.tm_wday], (y + 50) % 100);
+        CHECK(http_parse_date(v) == t_ahead);
+    }
     CHECK(http_parse_date("Thu Jan  1 00:00:00 1970") == 0);
     CHECK(http_parse_date("Monday, 06-Nov-94 08:49:37 GMT") == HTTP_DATE_INVALID);  /* wrong weekday */
     CHECK(http_parse_date("Sun, 06-Nov-94 08:49:37 GMT") == HTTP_DATE_INVALID);     /* RFC 850 needs the full name */

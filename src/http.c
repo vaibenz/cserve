@@ -566,13 +566,20 @@ long long http_parse_date(const char *v) {
     int yy = read_num(d + 8, 2, 0);
     if (yy < 0) return HTTP_DATE_INVALID;
     /* A two digit year that would be more than 50 years in the future is the most recent past year
-     * with those last two digits (RFC 9110 section 5.6.7). */
+     * with those last two digits (RFC 9110 section 5.6.7). The whole date is compared, not the year
+     * alone: in December 2026, "31-Dec-76" is more than 50 years ahead as 2076, so it is 1976. */
     time_t now = time(NULL);
     struct tm tm;
+    memset(&tm, 0, sizeof tm);
     long long this_year = gmtime_r(&now, &tm) ? tm.tm_year + 1900LL : 1970;
     long long year = this_year - this_year % 100 + yy;
-    if (year > this_year + 50) year -= 100;
-    return checked_time(wday, read_num(d + 1, 2, 0), month_at(d + 4), year, clock_at(d + 11));
+    int day = read_num(d + 1, 2, 0), mon = month_at(d + 4);
+    long long secs = clock_at(d + 11);
+    long long in_year = (mon * 32LL + day) * 86400 + secs;
+    long long now_in_year = ((tm.tm_mon + 1) * 32LL + tm.tm_mday) * 86400 + tm.tm_hour * 3600 + tm.tm_min * 60 +
+                            tm.tm_sec;
+    if (year > this_year + 50 || (year == this_year + 50 && in_year > now_in_year)) year -= 100;
+    return checked_time(wday, day, mon, year, secs);
 }
 
 static int etag_matches(const char *list, const char *etag, int strong) {
