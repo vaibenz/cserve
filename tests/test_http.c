@@ -402,6 +402,7 @@ static void test_helpers(void) {
     CHECK(strcmp(http_mime_type("/f.woff2"), "font/woff2") == 0);
     CHECK(strcmp(http_mime_type("/site.webmanifest"), "application/manifest+json") == 0);
     CHECK(strcmp(http_mime_type("/a.tar.gz"), "application/gzip") == 0);
+    CHECK(strcmp(http_mime_type("/subs/en.vtt"), "text/vtt; charset=utf-8") == 0);
 
     char head[512];
     CHECK(http_format_head(head, sizeof head, 404, "text/html", 5, 0, "") > 0);

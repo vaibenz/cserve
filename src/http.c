@@ -647,6 +647,8 @@ const char *http_mime_type(const char *path) {
         {".webm", "video/webm"}, {".mp3", "audio/mpeg"}, {".ogg", "audio/ogg"},
         {".wav", "audio/wav"},   {".zip", "application/zip"}, {".gz", "application/gzip"},
         {".webmanifest", "application/manifest+json"},
+        /* A browser loads a <track> of subtitles only when it is served as text/vtt. */
+        {".vtt", "text/vtt; charset=utf-8"},
     };
     for (size_t i = 0; i < sizeof table / sizeof table[0]; i++)
         if (strcasecmp(dot, table[i].ext) == 0) return table[i].type;
