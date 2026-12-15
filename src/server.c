@@ -633,6 +633,10 @@ static void conn_handle(worker *w, conn *c) {
                 if (conn_drain(c) < 0) conn_close(w, c);
                 return;
             }
+            /* A keep alive connection is idle from the end of its response, not from its request: the
+             * clock is not touched while a response goes out, so a download that took most of the idle
+             * timeout used to leave the client only the rest of it to send its next request. */
+            conn_touch(w, c);
         }
         if (!c->eof && c->rlen < RBUF_SIZE && conn_read(c) < 0) { conn_close(w, c); return; }
         if (c->rlen == 0) { if (c->eof) conn_close(w, c); return; }

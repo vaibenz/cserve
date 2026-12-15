@@ -839,6 +839,38 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(conn.is_closed(wait=6.0))
         self.assertLess(time.monotonic() - start, 3.5)  # -i 2, swept at least once a second
 
+    def test_idle_timeout_runs_from_the_end_of_a_long_download(self):
+        # The idle clock was last set when the request came in, so a download that took most of the
+        # timeout left the connection only the rest of it once done: with -i 3, a 2.8 s download was
+        # closed at the next sweep after 3 s, a second or so into its idleness, and a client asking
+        # for the next file 1.7 s after the last byte found the connection gone.
+        with tempfile.TemporaryDirectory() as root:
+            size = 32 << 20  # large enough that the kernel buffers hold only a fraction of a second
+            with open(os.path.join(root, "big.bin"), "wb") as f:
+                f.write(b"\0" * size)
+            with open(os.path.join(root, "hello.txt"), "w") as f:
+                f.write("hello world\n")
+            port, proc = start_server(root, ["-t", "1", "-i", "3"])
+            self.addCleanup(stop_server, proc)
+            conn = RawConn(port)
+            self.addCleanup(conn.close)
+            start = time.monotonic()
+            conn.send(get(port, "/big.bin"))
+            while b"\r\n\r\n" not in conn.buf:
+                conn._fill()
+            got = len(conn.buf.split(b"\r\n\r\n", 1)[1])
+            while got < size:  # read at a steady pace that ends 2.8 s after the request
+                chunk = conn.sock.recv(1 << 20)
+                self.assertTrue(chunk)
+                got += len(chunk)
+                ahead = start + 2.8 * got / size - time.monotonic()
+                if ahead > 0:
+                    time.sleep(ahead)
+            conn.buf = b""
+            time.sleep(max(0, start + 4.5 - time.monotonic()))
+            conn.send(get(port))
+            self.assertEqual(conn.response()[0], 200)
+
 
 class AttackTest(unittest.TestCase):
     """Resource exhaustion: Slowloris, slow reads, and running out of connections.
