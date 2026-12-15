@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import os
 import resource
+import signal
 import socket
 import ssl
 import subprocess
@@ -952,6 +953,40 @@ class AttackTest(unittest.TestCase):
         self.assertTrue(self.served())  # room is made rather than the newcomer refused
         self.assertTrue(idle[0].is_closed(wait=2.0))  # the oldest one went
         self.assertFalse(idle[-1].is_closed(wait=0.2))
+
+    def test_eviction_cannot_free_a_connection_with_an_event_still_to_handle(self):
+        # A newcomer and the next request of the idle connection it evicts, reported in one epoll batch,
+        # listener first. The eviction freed that connection, and its event was then handled on freed
+        # memory. The server is stopped so both events are waiting when it wakes.
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "hello.txt"), "w") as f:
+                f.write("hello world\n")
+            port, proc = start_server(root, ["-t", "1", "-m", "1", "-i", "30"])
+            time.sleep(0.2)  # let the server drop start_server's probe connection
+            idle = RawConn(port)
+            self.addCleanup(idle.close)
+            idle.send(get(port))
+            self.assertEqual(idle.response()[0], 200)
+            os.kill(proc.pid, signal.SIGSTOP)
+            try:
+                tasks = f"/proc/{proc.pid}/task"
+                while not all(open(f"{tasks}/{t}/stat").read().rsplit(")", 1)[1].split()[0] == "T"
+                              for t in os.listdir(tasks)):
+                    time.sleep(0.01)
+                newcomer = RawConn(port)
+                self.addCleanup(newcomer.close)
+                time.sleep(0.1)
+                idle.send(get(port))
+                time.sleep(0.1)
+            finally:
+                os.kill(proc.pid, signal.SIGCONT)
+            try:
+                newcomer.send(get(port))
+                status = newcomer.response()[0]
+            except OSError:
+                status = None  # the server crashed: stop_server shows the sanitizer report
+            stop_server(proc)
+            self.assertEqual(status, 200)
 
     def test_full_server_of_busy_connections_refuses(self):
         # When every slot holds a connection mid request, nothing can be evicted: the newcomer is

@@ -748,10 +748,15 @@ static void *worker_main(void *arg) {
             perror("epoll_wait");
             break;
         }
+        /* New connections are accepted after the rest of the batch. A full worker makes room by closing
+         * its longest idle connection, and that one may have an event further on in this same batch (its
+         * next request, say), which would then be handled on a connection already freed. */
+        int listener_ready = 0;
         for (int i = 0; i < n; i++) {
-            if (events[i].data.ptr == NULL) accept_all(w);
+            if (events[i].data.ptr == NULL) listener_ready = 1;
             else conn_handle(w, events[i].data.ptr);
         }
+        if (listener_ready) accept_all(w);
         sweep_idle(w);
     }
     while (w->lru_head) conn_close(w, w->lru_head);
