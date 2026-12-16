@@ -845,17 +845,29 @@ int server_run(const server_config *cfg) {
         struct epoll_event ev = {.events = EPOLLIN, .data.ptr = NULL};
         epoll_ctl(w->epfd, EPOLL_CTL_ADD, w->listen_fd, &ev);
     }
-    if (!cfg->quiet)
+    /* Every worker's listener is already in the SO_REUSEPORT group, so one whose thread did not start
+     * would still be handed its share of new connections, and they would wait forever with nobody to
+     * accept them. pthread_create can fail (EAGAIN at a process or memory limit), and its result went
+     * unchecked: the server printed that it was listening, left those clients hanging, and at shutdown
+     * joined a thread that never existed. Now it stops the workers it did start and exits with the cause. */
+    int started = 0;
+    for (; started < threads; started++) {
+        int err = pthread_create(&workers[started].tid, NULL, worker_main, &workers[started]);
+        if (err != 0) {
+            fprintf(stderr, "cserve: cannot start worker thread %d of %d: %s\n", started + 1, threads,
+                    strerror(err));
+            g_running = 0;
+            break;
+        }
+    }
+    if (started == threads && !cfg->quiet)
         printf("cserve listening on :%d%s with %d worker%s, serving %s\n", cfg->port, g_tls ? " (TLS)" : "",
                threads, threads == 1 ? "" : "s", g_root_real);
     fflush(stdout);
 
-    for (int i = 0; i < threads; i++)
-        pthread_create(&workers[i].tid, NULL, worker_main, &workers[i]);
-
     unsigned long long accepted = 0, responses = 0, head_timeouts = 0, evicted = 0, refused = 0;
     for (int i = 0; i < threads; i++) {
-        pthread_join(workers[i].tid, NULL);
+        if (i < started) pthread_join(workers[i].tid, NULL);
         accepted += workers[i].accepted;
         responses += workers[i].responses;
         head_timeouts += workers[i].head_timeouts;
@@ -864,6 +876,12 @@ int server_run(const server_config *cfg) {
         close(workers[i].listen_fd);
         if (workers[i].spare_fd >= 0) close(workers[i].spare_fd);
         close(workers[i].epfd);
+    }
+    if (started < threads) {
+        free(workers);
+        close(g_root_fd);
+        if (g_tls) tls_free_context(g_tls);
+        return 1;
     }
     if (!cfg->quiet)
         printf("\ncserve stopped: %llu connections, %llu responses, %llu header timeouts, %llu evicted, %llu "

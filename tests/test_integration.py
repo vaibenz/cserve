@@ -1360,6 +1360,24 @@ class OptionsTest(unittest.TestCase):
             finally:
                 stop_server(proc)
 
+    def test_a_worker_thread_that_cannot_start_is_reported(self):
+        # Every worker's listener joins the SO_REUSEPORT group before its thread starts, so a worker whose
+        # thread failed to start was still handed its share of connections, which then hung with nobody to
+        # accept them. pthread_create was not checked: the server said it was listening and crashed at
+        # shutdown joining a thread that never existed. A stack limit of 64 TiB makes every thread's stack
+        # an allocation the kernel refuses, so thread creation fails the way it does at a resource limit.
+        stack = 1 << 46
+        hard = resource.getrlimit(resource.RLIMIT_STACK)[1]
+        if hard != resource.RLIM_INFINITY and hard < stack:
+            self.skipTest("the hard stack limit is too low")
+        with tempfile.TemporaryDirectory() as root:
+            r = subprocess.run([BINARY, "-p", str(free_port()), "-r", root, "-t", "4"], capture_output=True,
+                               timeout=10,
+                               preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (stack, hard)))
+        self.assertEqual(r.returncode, 1, r.stderr[-400:])
+        self.assertIn(b"cannot start worker thread", r.stderr)
+        self.assertNotIn(b"listening", r.stdout)
+
     def test_largest_connection_cap_does_not_overflow(self):
         # The per worker share used to be computed as (max + threads - 1) / threads.
         with tempfile.TemporaryDirectory() as root:
