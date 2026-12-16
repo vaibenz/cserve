@@ -18,7 +18,10 @@
  *   4. http_path_is_safe agrees with a separate, simple reimplementation of
  *      the rule (no ".." segment, no backslash, absolute).
  *   5. Percent encoding round trips: any bytes without NUL, encoded as %XX and
- *      decoded, come back unchanged.
+ *      decoded, come back unchanged. So do they through http_url_encode, which
+ *      builds the directory redirect's Location: its output is one path segment
+ *      of visible ASCII with no '/' or ':', it fits a buffer of exactly its
+ *      length plus the NUL, and not one byte smaller.
  *   6. A satisfiable Range lies inside the file (0 <= first <= last < size),
  *      and writing it back out as "bytes=first-last" parses to the same range.
  *   7. Any date that parses is canonical: formatting it again gives back the
@@ -122,6 +125,32 @@ static void check_url_roundtrip(const uint8_t *data, size_t size) {
     int n = http_url_decode(enc, raw * 3, dec, sizeof dec);
     CHECK(n == (int)raw);
     CHECK(memcmp(dec, orig, raw) == 0);
+
+    /* The same bytes through http_url_encode. A '/' or ':' in its output would turn a name into another
+     * path or a scheme in the relative Location, and a control byte would split the header. */
+    char src[512 + 1], seg[512 * 3 + 1];
+    memcpy(src, orig, raw);
+    src[raw] = '\0';
+    int m = http_url_encode(src, seg, sizeof seg);
+    CHECK(m >= (int)raw && m == (int)strlen(seg));
+    for (int i = 0; i < m; i++) {
+        unsigned char c = (unsigned char)seg[i];
+        int plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    (c != '\0' && strchr("-._~!$&'()*+,;=@", c));
+        if (c == '%') {
+            CHECK(i + 2 < m && strchr("0123456789ABCDEF", seg[i + 1]) && strchr("0123456789ABCDEF", seg[i + 2]));
+            i += 2;
+        } else {
+            CHECK(plain);
+        }
+    }
+    CHECK(http_url_decode(seg, (size_t)m, dec, sizeof dec) == (int)raw && memcmp(dec, orig, raw) == 0);
+    /* The size check is exact: a heap buffer of m + 1 bytes takes it, so ASan sees any write past it,
+     * and one of m bytes is refused. */
+    char *exact = malloc((size_t)m + 1);
+    CHECK(exact && http_url_encode(src, exact, (size_t)m + 1) == m && strcmp(exact, seg) == 0);
+    CHECK(http_url_encode(src, exact, (size_t)m) == -1);
+    free(exact);
 }
 
 static void check_range_and_date(const uint8_t *data, size_t size) {
