@@ -1034,6 +1034,35 @@ class AttackTest(unittest.TestCase):
         time.sleep(2.5)
         self.assertTrue(self.served())
 
+    def test_a_download_in_progress_does_not_stop_eviction(self):
+        # A download is not touched while it goes out, so one that started before the other connections
+        # went idle sits at the tail of the LRU. Only the tail was looked at, so a full server refused
+        # every newcomer while it held idle keep alive connections it could have closed.
+        port, proc = start_server(self.tmp.name + "/www", ["-t", "1", "-m", "4", "-i", "30"])
+        self.addCleanup(stop_server, proc)
+        time.sleep(0.2)  # let the server drop start_server's probe connection
+        downloader = socket.socket()
+        self.addCleanup(downloader.close)
+        downloader.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)  # 8 MB cannot all be queued
+        downloader.connect(("127.0.0.1", port))
+        downloader.settimeout(5)
+        downloader.sendall(get(port, "/big.bin"))
+        self.assertTrue(downloader.recv(4096).startswith(b"HTTP/1.1 200 "))
+        idle = []
+        for _ in range(3):  # the other three slots: idle keep alive connections, newer than the download
+            conn = RawConn(port)
+            self.addCleanup(conn.close)
+            conn.send(get(port))
+            self.assertEqual(conn.response()[0], 200)
+            idle.append(conn)
+            time.sleep(0.01)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        self.addCleanup(c.close)
+        c.request("GET", "/hello.txt")
+        self.assertEqual(c.getresponse().status, 200)
+        self.assertTrue(idle[0].is_closed(wait=2.0))  # the longest idle one made room
+        self.assertFalse(idle[-1].is_closed(wait=0.2))
+
     def test_out_of_descriptors_does_not_spin(self):
         # With 64 descriptors and 100 clients the server runs out. The listener is level triggered,
         # so a naive accept loop would be woken for the waiting connections forever, at 100% CPU.

@@ -56,6 +56,7 @@
 #define SENDFILE_CHUNK (1 << 20)
 #define TLS_CHUNK 16384 /* the largest TLS record */
 #define MIN_SEND_RATE 1024 /* bytes/s a downloading client must take to count as active */
+#define EVICT_SCAN 64      /* least recently active connections looked at for one to evict */
 
 typedef struct conn {
     int fd;
@@ -682,10 +683,21 @@ static void accept_all(worker *w) {
             return;
         }
         if (w->nconns >= w->max_conns) {
-            /* Full. Make room by closing the longest idle keep alive connection, one that is
-             * between requests; if even that one is busy, refuse the newcomer instead. */
-            conn *old = w->lru_tail;
-            if (old && old->rlen == 0 && old->wlen == 0 && old->file_fd < 0 && !old->in_head_fifo) {
+            /* Full. Make room by closing the longest idle keep alive connection, one that is between
+             * requests; if none is, refuse the newcomer instead. Busy connections are passed over, not
+             * taken as the answer: a download is not touched while it goes out, so one that started
+             * before the others went idle sits at the tail, and looking at the tail alone refused every
+             * newcomer while idle connections were there to close. At most EVICT_SCAN are looked at,
+             * so a server full of busy connections costs each newcomer a few steps, not a full walk. */
+            conn *old = NULL;
+            int looked = 0;
+            for (conn *o = w->lru_tail; o && looked < EVICT_SCAN; o = o->prev, looked++) {
+                if (o->rlen == 0 && o->wlen == 0 && o->file_fd < 0 && !o->in_head_fifo) {
+                    old = o;
+                    break;
+                }
+            }
+            if (old) {
                 conn_close(w, old);
                 w->evicted++;
             } else {
