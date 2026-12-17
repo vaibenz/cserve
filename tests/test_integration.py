@@ -562,6 +562,40 @@ class ServerTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(self.big).digest())
 
+    def test_slow_reader_on_an_old_connection_is_not_reaped(self):
+        # The first idle check of a download asked for 1 KB/s over the time since the connection was
+        # accepted, not since its idle clock last started. A keep alive client that had sat on its
+        # connection a while, making small requests, then took a large file at 3 KB/s owed more than it
+        # could have read in one timeout, and was closed as a slow read attacker at its first check.
+        port, proc = start_server(self.root, ["-t", "1", "-i", "2"])
+        self.addCleanup(stop_server, proc)
+        sock = socket.socket()
+        self.addCleanup(sock.close)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)  # so the server waits on the client
+        sock.connect(("127.0.0.1", port))
+        sock.settimeout(5)
+        for _ in range(14):  # 21 s of a kept alive connection, a few KB of answers
+            sock.sendall(b"HEAD /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+            self.assertTrue(sock.recv(4096).startswith(b"HTTP/1.1 200 "))
+            time.sleep(1.5)
+        sock.sendall(get(port, "/big.bin"))
+        start = time.monotonic()
+        got = 0
+        while time.monotonic() - start < 6.0:  # three timeouts at 3 KB/s, three times the floor
+            chunk = sock.recv(1024)
+            self.assertTrue(chunk, "closed as a slow reader after %d bytes" % got)
+            got += len(chunk)
+            time.sleep(max(0, start + got / 3072 - time.monotonic()))
+        # Reading alone cannot tell, since the kernel still delivers what was queued before the close, but
+        # once the server has closed its socket a byte sent to it is answered with a reset.
+        try:
+            for _ in range(3):
+                sock.send(b"G")
+                time.sleep(0.2)
+                sock.recv(1024)
+        except (ConnectionResetError, BrokenPipeError):
+            self.fail("closed as a slow reader after %d bytes at 3 KB/s" % got)
+
     def test_stalled_reader_is_still_reaped(self):
         # The other side of the same rule: a client that stops reading mid download acknowledges
         # nothing, so it is closed once the idle timeout passes.

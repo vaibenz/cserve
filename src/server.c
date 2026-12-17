@@ -175,8 +175,8 @@ static void conn_close(worker *w, conn *c) {
  * write, when the server has nothing left to send but the kernel still holds
  * megabytes of the response. For a slow client that is still reading, neither
  * is idle. So an expired connection is judged by progress instead: if the
- * client has acknowledged at least MIN_SEND_RATE bytes per second since the
- * last check, it is taking data and the connection stays for another timeout.
+ * client has acknowledged at least MIN_SEND_RATE bytes per second over the
+ * timeout that just ran out, it is taking data and the connection stays for another timeout.
  * A client that stops reading, or reads a trickle to hold the connection open
  * (a slow read attack), is reaped. During a response this check is the only
  * thing that keeps a connection alive; see conn_handle.
@@ -191,9 +191,14 @@ static int made_progress(conn *c) {
     socklen_t len = sizeof ti;
     if (getsockopt(c->fd, IPPROTO_TCP, TCP_INFO, &ti, &len) < 0) return 0;
     /* At least MIN_SEND_RATE over the interval: a trickle, a slow read attack taking a few
-     * bytes at a time to hold the connection open, does not count as taking data. */
+     * bytes at a time to hold the connection open, does not count as taking data. The interval
+     * is the idle timeout that just ran out, not all the time since the last check: before its
+     * first check that is since the connection was accepted, so a keep alive client that had
+     * spent minutes on small requests owed a KB for every second of them, and was reaped as a
+     * slow reader while it took a large file at well over the floor. */
     int64_t now = now_ms();
-    uint64_t needed = (uint64_t)(now - c->acked_at) * MIN_SEND_RATE / 1000;
+    int64_t since = c->last_active > c->acked_at ? c->last_active : c->acked_at;
+    uint64_t needed = (uint64_t)(now - since) * MIN_SEND_RATE / 1000;
     int progressed = ti.tcpi_bytes_acked >= c->acked + (needed > 0 ? needed : 1);
     c->acked = ti.tcpi_bytes_acked;
     c->acked_at = now;
