@@ -90,6 +90,7 @@ typedef struct {
     conn *head_first, *head_last; /* waiting for a request head, earliest deadline first */
     int nconns, max_conns;
     int spare_fd;                 /* held in reserve for running out of descriptors */
+    int listen_paused;            /* listener out of the epoll set until a spare is held again */
     unsigned long long accepted, responses, head_timeouts, evicted, refused;
     pthread_t tid;
 } worker;
@@ -682,6 +683,19 @@ static void accept_all(worker *w) {
             w->refused++;
             continue;
         }
+        if (fd < 0 && (errno == EMFILE || errno == ENFILE)) {
+            /* Out of descriptors with no spare. The workers share one descriptor table, so the one this
+             * worker gave back above can be taken by another worker before it opens it again, and then
+             * the spare was gone for good: every later EMFILE fell through to here, printed, and returned
+             * to a level triggered listener that woke it again at once, a busy loop until the process had
+             * descriptors to spare. Take a spare now if one is free; if not, take the listener out of the
+             * epoll set, and sweep_idle puts it back once a spare is held again. Meanwhile new connections
+             * wait in the backlog. */
+            w->spare_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+            if (w->spare_fd >= 0) continue;
+            if (epoll_ctl(w->epfd, EPOLL_CTL_DEL, w->listen_fd, NULL) == 0) w->listen_paused = 1;
+            return;
+        }
         if (fd < 0) {
             if (errno == EINTR || errno == ECONNABORTED) continue;
             if (errno != EAGAIN && errno != EWOULDBLOCK && !w->cfg->quiet) perror("accept4");
@@ -756,6 +770,11 @@ static void sweep_idle(worker *w) {
         conn *c = w->lru_tail;
         if (sending(c) && made_progress(c)) conn_touch(w, c); /* a slow reader, not an idle one */
         else conn_close(w, c);
+    }
+    /* A listener paused for want of a spare descriptor (see accept_all) comes back once one is held. */
+    if (w->listen_paused && (w->spare_fd >= 0 || (w->spare_fd = open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0)) {
+        struct epoll_event ev = {.events = EPOLLIN, .data.ptr = NULL};
+        if (epoll_ctl(w->epfd, EPOLL_CTL_ADD, w->listen_fd, &ev) == 0) w->listen_paused = 0;
     }
 }
 
