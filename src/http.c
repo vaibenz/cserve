@@ -433,6 +433,15 @@ static int parse_digits(const char **p, long long *out) {
     return n;
 }
 
+/* Compares two runs of decimal digits by value, whatever their length: <0, 0 or >0. Leading zeros are
+ * skipped, then the longer number is the bigger one, and two of one length compare as text. */
+static int cmp_digits(const char *x, size_t xn, const char *y, size_t yn) {
+    while (xn > 0 && *x == '0') x++, xn--;
+    while (yn > 0 && *y == '0') y++, yn--;
+    if (xn != yn) return xn < yn ? -1 : 1;
+    return memcmp(x, y, xn);
+}
+
 int http_parse_range(const char *v, long long size, long long *first, long long *last) {
     /* Range unit names are case insensitive (RFC 9110 section 14.1); other units are ignored. */
     if (strncasecmp(v, "bytes=", 6) != 0) return 0;
@@ -446,9 +455,16 @@ int http_parse_range(const char *v, long long size, long long *first, long long 
         p++;
         if (!parse_digits(&p, &b)) return 0;
     } else {
-        if (!parse_digits(&p, &a) || *p++ != '-') return 0;
+        const char *as = p;
+        if (!parse_digits(&p, &a)) return 0;
+        size_t an = (size_t)(p - as);
+        if (*p++ != '-') return 0;
+        const char *bs = p;
         if (*p >= '0' && *p <= '9' && !parse_digits(&p, &b)) return 0;
-        if (b >= 0 && b < a) return 0; /* "bytes=5-3" is invalid, so the header is ignored */
+        /* "bytes=5-3" is invalid, so the header is ignored. The digits are compared, not the parsed values:
+         * both ends past 18 digits saturate to one value, which made "bytes=20000000000000000000-
+         * 10000000000000000000", invalid, look like a range past the end and get a 416 instead of the file. */
+        if (b >= 0 && cmp_digits(bs, (size_t)(p - bs), as, an) < 0) return 0;
     }
     while (is_ows(*p) || *p == ',') p++;
     if (*p != '\0') return 0; /* a second range ("0-1,5-6") or trailing junk: send the whole file */

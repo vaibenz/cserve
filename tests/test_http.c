@@ -447,6 +447,12 @@ static void test_range(void) {
     CHECK(http_parse_range("bytes=10-9223372036854775807", 1000, &a, &b) == 1 && a == 10 && b == 999);
     CHECK(http_parse_range("bytes=-99999999999999999999999999", 1000, &a, &b) == 1 && a == 0 && b == 999);
     CHECK(http_parse_range("bytes=0000000000000000000005-9", 1000, &a, &b) == 1 && a == 5 && b == 9);
+    /* Both ends past 18 digits saturate to one value: last < first must still be seen, and ignored. */
+    CHECK(http_parse_range("bytes=20000000000000000000-10000000000000000000", 1000, &a, &b) == 0);
+    CHECK(http_parse_range("bytes=10000000000000000001-10000000000000000000", 1000, &a, &b) == 0);
+    CHECK(http_parse_range("bytes=10000000000000000000-10000000000000000000", 1000, &a, &b) == -1);
+    CHECK(http_parse_range("bytes=10000000000000000000-0010000000000000000001", 1000, &a, &b) == -1);
+    CHECK(http_parse_range("bytes=0005-0000000000000000000003", 1000, &a, &b) == 0);
     CHECK(http_parse_range("bytes=0-1x", 1000, &a, &b) == 0);
     /* Empty list elements are ignored (RFC 9110 section 5.6.1.2), so these are each one range. */
     CHECK(http_parse_range("bytes=0-99,", 1000, &a, &b) == 1 && a == 0 && b == 99);
