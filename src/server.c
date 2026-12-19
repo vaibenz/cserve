@@ -239,7 +239,15 @@ static int open_beneath(int dirfd, const char *rel) {
     memset(&how, 0, sizeof how);
     how.flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
     how.resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS;
-    int fd = (int)syscall(SYS_openat2, dirfd, rel, &how, sizeof how);
+    /* EAGAIN means a rename or mount anywhere on the host raced the walk of a ".." in a relative symlink
+     * ("../shared/page.html"), so the kernel could not be sure the walk stayed beneath the root, and asks
+     * the caller to try again. It was answered 500, so a busy host (rsync or a deploy renaming files into
+     * place) made pages reached through such links fail now and then. A few tries are enough in practice. */
+    int fd = -1;
+    for (int tries = 0; tries < 8; tries++) {
+        fd = (int)syscall(SYS_openat2, dirfd, rel, &how, sizeof how);
+        if (fd >= 0 || errno != EAGAIN) break;
+    }
     if (fd >= 0 || errno != ENOSYS) return fd;
 #endif
     int ffd = openat(dirfd, rel, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
@@ -291,9 +299,10 @@ static int status_for_errno(int err) {
 /* The answer for a file or index that could not be opened. Running out of descriptors (EMFILE for the
  * process, ENFILE for the host) says nothing about the file: it is there, and a moment later, once other
  * connections close, it opens. A 500 told the client and any proxy in front that the request itself had
- * failed, so it was not retried; 503 with Retry-After says the server is briefly out of capacity. */
+ * failed, so it was not retried; 503 with Retry-After says the server is briefly out of capacity. So does
+ * an EAGAIN that outlasted the retries in open_beneath: renames racing every try, which also passes. */
 static void build_open_error(conn *c, const http_request *req, int head, int err) {
-    if (err == EMFILE || err == ENFILE)
+    if (err == EMFILE || err == ENFILE || err == EAGAIN)
         build_error(c, 503, req->keep_alive, head, "Retry-After: 1\r\n");
     else
         build_error(c, status_for_errno(err), req->keep_alive, head, NULL);

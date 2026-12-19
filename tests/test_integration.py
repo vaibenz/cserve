@@ -297,6 +297,34 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertNotIn(b"SECRET", body)
 
+    def test_symlink_with_dot_dot_survives_renames_elsewhere(self):
+        # RESOLVE_BENEATH makes openat2 fail with EAGAIN when a rename anywhere on the host races the
+        # walk of a ".." in a relative symlink, since the kernel can no longer be sure the walk stayed
+        # beneath the root. That was answered 500, so a site whose host was busy renaming files (rsync
+        # or a deploy putting files in place) failed now and then on every page reached by such a link.
+        deep = os.path.join(self.root, "deep", *"abcdefghijklmnop")
+        os.makedirs(deep, exist_ok=True)
+        link = os.path.join(deep, "index.html")
+        if not os.path.islink(link):
+            os.symlink("../" * 17 + "shared/page.html", link)
+        path = "/deep/" + "/".join("abcdefghijklmnop") + "/index.html"
+        spot = os.path.join(self.tmp.name, "renamed")
+        open(spot, "w").close()
+        renamer = subprocess.Popen([sys.executable, "-c", "import os, sys\na, b = sys.argv[1], sys.argv[1] + '.x'\n"
+                                    "while True:\n    os.rename(a, b)\n    os.rename(b, a)", spot])
+        self.addCleanup(renamer.wait)
+        self.addCleanup(renamer.kill)
+        time.sleep(0.2)
+        conn = self.raw()
+        statuses = {}
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and set(statuses) <= {200}:
+            conn.send(get(self.port, path))
+            status, _, body = conn.response()
+            statuses[status] = statuses.get(status, 0) + 1
+        self.assertEqual(set(statuses), {200}, statuses)
+        self.assertEqual(body, b"<h1>shared</h1>")
+
     def test_dotfiles_are_hidden(self):
         # A root that is a checkout or build folder must not hand out .git/ or .env, and 404
         # does not even confirm they exist. /.well-known/ (RFC 8615) is still served.
