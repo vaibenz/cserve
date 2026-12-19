@@ -384,6 +384,23 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(conn.buf, b"")
                 self.assertTrue(conn.is_closed())  # nothing but the close follows the head
 
+    def test_head_answers_that_keep_the_connection_have_no_body(self):
+        # The answers to HEAD that keep the connection are the ones where a stray body does harm: the
+        # client reads the next answer from where the head ends, so an HTML page left after a 301, 403,
+        # 404 or 416 head would be taken as the start of the next answer. Only the 412 was checked.
+        conn = self.raw()
+        cases = [("/docs", 301), ("/../secret.txt", 403), ("/nope.txt", 404), ("/.git/config", 404)]
+        for path, status in cases:
+            conn.send(f"HEAD {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        conn.send(b"HEAD /hello.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=99-\r\n\r\n")
+        conn.send(get(self.port))
+        for path, status in cases + [("/hello.txt with Range: bytes=99-", 416)]:
+            got, headers, _ = conn.response(head_only=True)
+            self.assertEqual((got, headers["connection"]), (status, "keep-alive"), path)
+        status, _, body = conn.response()
+        self.assertEqual((status, body), (200, b"hello world\n"))
+        self.assertEqual(conn.buf, b"")
+
     def test_keep_alive_many_requests(self):
         conn = self.raw()
         for _ in range(200):
