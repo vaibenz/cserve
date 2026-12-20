@@ -16,7 +16,9 @@
  *   3. An accepted request is well formed: the head ends in CRLFCRLF, the path
  *      is absolute and NUL terminated, the version is 1.0 or 1.1.
  *   4. http_path_is_safe agrees with a separate, simple reimplementation of
- *      the rule (no ".." segment, no backslash, absolute).
+ *      the rule (no ".." segment, no backslash, absolute), and so does
+ *      http_path_is_hidden (a segment starting with a dot, other than "." and
+ *      "..", hides the file, unless it is a leading "/.well-known").
  *   5. Percent encoding round trips: any bytes without NUL, encoded as %XX and
  *      decoded, come back unchanged. So do they through http_url_encode, which
  *      builds the directory redirect's Location: its output is one path segment
@@ -65,6 +67,20 @@ static int naive_safe(const char *path) {
     return 1;
 }
 
+/* The dotfile rule written a second way: split the path on '/', drop empty segments, and look at each.
+ * A wrong answer here either serves .git/ or .env, or hides /.well-known/ from an ACME challenge. */
+static int naive_hidden(const char *path) {
+    char copy[MAX_PATH_LEN];
+    snprintf(copy, sizeof copy, "%s", path);
+    int index = 0;
+    for (char *save = NULL, *seg = strtok_r(copy, "/", &save); seg; seg = strtok_r(NULL, "/", &save), index++) {
+        if (seg[0] != '.' || strcmp(seg, ".") == 0 || strcmp(seg, "..") == 0) continue;
+        if (index == 0 && strcmp(seg, ".well-known") == 0) continue;
+        return 1;
+    }
+    return 0;
+}
+
 static void check_parser(const char *buf, size_t size) {
     http_request req, again;
     parse_result r = http_parse_request(buf, size, &req);
@@ -92,6 +108,7 @@ static void check_parser(const char *buf, size_t size) {
         CHECK(req.keep_alive == 0 || req.keep_alive == 1);
         CHECK(req.content_length >= 0);
         CHECK(http_path_is_safe(req.path) == naive_safe(req.path));
+        CHECK(http_path_is_hidden(req.path) == naive_hidden(req.path));
     }
 
     if (head != 0 && head <= MAX_HEADERS_SIZE) {

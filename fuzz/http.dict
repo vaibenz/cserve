@@ -29,3 +29,6 @@
 " GMT"
 "Feb"
 "W/"
+"/.well-known/"
+"/.git/"
+"%2e"
