@@ -1,6 +1,6 @@
 CC      ?= cc
 CFLAGS  ?= -O2 -g
-CFLAGS  += -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wpedantic -Wshadow -pthread
+override CFLAGS += -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wpedantic -Wshadow -pthread
 SAN     := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 SRC     := src/main.c src/server.c src/http.c src/tls.c
 HDR     := src/http.h src/server.h src/tls.h
