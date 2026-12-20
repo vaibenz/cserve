@@ -289,9 +289,11 @@ static int status_for_errno(int err) {
     switch (err) {
     /* ENXIO: open() of a Unix domain socket (a dev server's or a database's, left in the root) always
      * fails with it. Like a named pipe, that is a node with nothing to serve, so 404, not a 500. */
-    case ENOENT: case ENOTDIR: case ENXIO: return 404;
+    /* ENAMETOOLONG: the decoded path is far below PATH_MAX, so it can only be a name past NAME_MAX (255
+     * bytes), which no file in the root can have. The URI was read whole, so 414 URI Too Long misled the
+     * client into shortening a target the server had no trouble with: it is a file that is not there. */
+    case ENOENT: case ENOTDIR: case ENXIO: case ENAMETOOLONG: return 404;
     case EACCES: case EPERM: case EXDEV: case ELOOP: return 403;
-    case ENAMETOOLONG: return 414;
     default: return 500;
     }
 }

@@ -258,6 +258,17 @@ class ServerTest(unittest.TestCase):
         r.read()
         self.assertEqual(r.status, 404)
 
+    def test_name_longer_than_a_file_name_can_be_is_not_found(self):
+        # A segment past NAME_MAX (255 bytes) fails the open with ENAMETOOLONG. It was answered 414 URI Too
+        # Long, though the target is well under the server's limit; no such file can exist, so it is a 404,
+        # and like any other 404 it keeps the connection.
+        conn = self.raw()
+        for path in ["/" + "a" * 256, "/docs/" + "b" * 300 + ".html", "/" + "c" * 256 + "/index.html"]:
+            conn.send(get(self.port, path))
+            self.assertEqual(conn.response()[0], 404, path[:20])
+        conn.send(get(self.port, "/hello.txt"))
+        self.assertEqual(conn.response()[::2], (200, b"hello world\n"))
+
     def test_traversal_is_blocked(self):
         for path in ["/../secret.txt", "/%2e%2e/secret.txt", "/docs/../../secret.txt", "/escape.txt"]:
             conn = self.raw()
