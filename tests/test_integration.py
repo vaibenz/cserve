@@ -911,6 +911,68 @@ class ServerTest(unittest.TestCase):
         part2 = c.getresponse().read()
         self.assertEqual(part1 + part2, self.big)
 
+    def test_every_answer_closes_the_file_it_opened(self):
+        # Most answers that open a file end before sending it: a 304, 412, 416, a HEAD, a redirect, a
+        # directory with no index, a pipe. Each such branch must close the descriptor itself, and so must a
+        # download the client walks away from. AddressSanitizer reports a lost malloc but not a lost
+        # descriptor, and every other test passes with one leaked per answer, while a real server would run
+        # out of descriptors after enough 304s and turn every client away. So its open files are counted.
+        d = os.path.realpath(os.path.join(self.root, "fdcheck"))  # as the server's /proc links name it
+        os.makedirs(os.path.join(d, "noindex"))
+        for name, data in (("page.txt", b"hello world\n"), ("index.html", b"<h1>i</h1>"), ("empty.txt", b""),
+                           ("big.bin", bytes(32 * 1024 * 1024))):
+            with open(os.path.join(d, name), "wb") as f:
+                f.write(data)
+        os.mkfifo(os.path.join(d, "pipe"))
+        old = time.time() - 60
+        os.utime(os.path.join(d, "page.txt"), (old, old))
+
+        def open_here():
+            fds = f"/proc/{self.proc.pid}/fd"
+            found = []
+            for fd in os.listdir(fds):
+                try:
+                    target = os.readlink(os.path.join(fds, fd))
+                except OSError:
+                    continue  # closed while listing
+                if target.startswith(d):
+                    found.append(target)
+            return found
+
+        r, _ = self.fetch("/fdcheck/page.txt")
+        etag, lm = r.getheader("ETag"), r.getheader("Last-Modified")
+        earlier = email.utils.formatdate(email.utils.parsedate_to_datetime(lm).timestamp() - 1, usegmt=True)
+        cases = [("GET /fdcheck/page.txt", "", 200), ("HEAD /fdcheck/page.txt", "", 200),
+                 ("GET /fdcheck/page.txt", f"If-None-Match: {etag}\r\n", 304),
+                 ("GET /fdcheck/page.txt", f"If-Modified-Since: {lm}\r\n", 304),
+                 ("GET /fdcheck/page.txt", 'If-Match: "stale"\r\n', 412),
+                 ("GET /fdcheck/page.txt", f"If-Unmodified-Since: {earlier}\r\n", 412),
+                 ("GET /fdcheck/page.txt", "Range: bytes=100-\r\n", 416),
+                 ("GET /fdcheck/page.txt", "Range: bytes=0-4\r\n", 206),
+                 ("GET /fdcheck/empty.txt", "", 200), ("GET /fdcheck", "", 301), ("GET /fdcheck/", "", 200),
+                 ("GET /fdcheck/noindex/", "", 404), ("GET /fdcheck/pipe", "", 404)]
+        conn = self.raw()
+        for _ in range(3):
+            for line, extra, status in cases:
+                conn.send(f"{line} HTTP/1.1\r\nHost: a\r\n{extra}\r\n".encode())
+                self.assertEqual(conn.response(head_only=line.startswith("HEAD"))[0], status, line + " " + extra)
+        self.assertEqual(open_here(), [])  # every answer has been read, so its file is closed
+        abandoned = []
+        for _ in range(4):  # downloads abandoned with megabytes still to send
+            s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            s.sendall(get(self.port, "/fdcheck/big.bin"))
+            s.recv(1024)
+            self.addCleanup(s.close)
+            abandoned.append(s)
+        time.sleep(0.2)
+        self.assertEqual(len(open_here()), 4)  # the count sees the files the server does hold
+        for s in abandoned:
+            s.close()
+        deadline = time.monotonic() + 5
+        while open_here() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(open_here(), [])
+
     def test_idle_connection_is_reaped(self):
         conn = self.raw()
         conn.send(get(self.port))
