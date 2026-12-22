@@ -30,7 +30,7 @@ On a 2 vCPU cloud VM it serves about 139,000 requests per second for a small pag
 * A connection cap that evicts the longest idle keep alive connection, and no busy loop when out of file descriptors
 
 **Testing**
-* 350 parser unit checks, 92 end to end tests (plain, TLS and attacks), all under AddressSanitizer and UndefinedBehaviorSanitizer
+* 358 parser unit checks, 92 end to end tests (plain, TLS and attacks), all under AddressSanitizer and UndefinedBehaviorSanitizer
 * A libFuzzer harness with property checks, run in CI
 
 ## Architecture

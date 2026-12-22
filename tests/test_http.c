@@ -403,6 +403,14 @@ static void test_helpers(void) {
     CHECK(strcmp(http_mime_type("/site.webmanifest"), "application/manifest+json") == 0);
     CHECK(strcmp(http_mime_type("/a.tar.gz"), "application/gzip") == 0);
     CHECK(strcmp(http_mime_type("/subs/en.vtt"), "text/vtt; charset=utf-8") == 0);
+    CHECK(strcmp(http_mime_type("/clip.MOV"), "video/quicktime") == 0);
+    CHECK(strcmp(http_mime_type("/clip.m4v"), "video/mp4") == 0);
+    CHECK(strcmp(http_mime_type("/clip.ogv"), "video/ogg") == 0);
+    CHECK(strcmp(http_mime_type("/song.m4a"), "audio/mp4") == 0);
+    CHECK(strcmp(http_mime_type("/song.aac"), "audio/aac") == 0);
+    CHECK(strcmp(http_mime_type("/song.flac"), "audio/flac") == 0);
+    CHECK(strcmp(http_mime_type("/song.opus"), "audio/ogg") == 0);
+    CHECK(strcmp(http_mime_type("/song.oga"), "audio/ogg") == 0);
 
     char head[512];
     CHECK(http_format_head(head, sizeof head, 404, "text/html", 5, 0, "") > 0);

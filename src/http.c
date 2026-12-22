@@ -665,6 +665,11 @@ const char *http_mime_type(const char *path) {
         {".webmanifest", "application/manifest+json"},
         /* A browser loads a <track> of subtitles only when it is served as text/vtt. */
         {".vtt", "text/vtt; charset=utf-8"},
+        /* Sent as application/octet-stream behind nosniff, a link to any of these is downloaded rather than
+         * played in the tab. Opus files are Ogg streams (RFC 7845), so audio/ogg like .oga. */
+        {".mov", "video/quicktime"}, {".m4v", "video/mp4"}, {".ogv", "video/ogg"},
+        {".m4a", "audio/mp4"},   {".aac", "audio/aac"}, {".flac", "audio/flac"},
+        {".opus", "audio/ogg"},  {".oga", "audio/ogg"},
     };
     for (size_t i = 0; i < sizeof table / sizeof table[0]; i++)
         if (strcasecmp(dot, table[i].ext) == 0) return table[i].type;
