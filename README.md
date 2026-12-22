@@ -107,7 +107,7 @@ make fuzz FUZZ_TIME=600     # needs clang
 4. `http_path_is_safe` and `http_path_is_hidden` agree with separate, deliberately naive implementations of the same rules, so no path that reaches `..` is opened and no dotfile is served, while `/.well-known/` still is.
 5. Percent decoding round trips, and so does `http_url_encode`, which builds a redirect's `Location`: its output is one segment of visible ASCII with no `/` or `:`, and it fits a buffer of exactly its length and no smaller.
 6. A satisfiable `Range` always lies inside the file, and writing it back out parses to the same range.
-7. Any date that parses is canonical: formatting it again gives back the exact input.
+7. Any date that parses is canonical: formatting it again gives back the exact input. And an `If-None-Match` or `If-Match` list matches a tag exactly when a separate, character at a time reading of the list rule says so, so a malformed list never earns a `304` or passes `If-Match`.
 
 Two 30 minute campaigns (38.3 million and 20.9 million inputs, the second after ranges and dates were added) found nothing. CI runs it for 60 s on every push.
 

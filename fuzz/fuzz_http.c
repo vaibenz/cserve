@@ -26,8 +26,12 @@
  *      length plus the NUL, and not one byte smaller.
  *   6. A satisfiable Range lies inside the file (0 <= first <= last < size),
  *      and writing it back out as "bytes=first-last" parses to the same range.
- *   7. Any date that parses is canonical: formatting it again gives back the
- *      exact input, so a parsed If-Modified-Since always means one instant.
+ *   7. The condition headers mean one thing. Any date that parses is canonical:
+ *      formatting it again gives back the exact input, so a parsed
+ *      If-Modified-Since always means one instant. And an If-None-Match or
+ *      If-Match list matches a tag exactly when a separate, character at a time
+ *      reading of the list rule says so: "*" alone, or a well formed list of
+ *      quoted tags that holds it, with a weak tag never matching strongly.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -79,6 +83,52 @@ static int naive_hidden(const char *path) {
         return 1;
     }
     return 0;
+}
+
+/* The entity tag list rule written a second way, as a state machine over single characters: OWS and commas
+ * between elements, each element "..." or W/"...", and after it only OWS before a comma or the end. Anything
+ * else makes the whole list malformed, which matches nothing: a 304 or a pass of If-Match must never come
+ * from a list the server cannot read. "*" counts only as the whole value. */
+static int naive_etag_match(const char *list, const char *etag, int strong) {
+    size_t n = strlen(list), a = 0, b = n;
+    while (a < b && (list[a] == ' ' || list[a] == '\t')) a++;
+    while (b > a && (list[b - 1] == ' ' || list[b - 1] == '\t')) b--;
+    if (b - a == 1 && list[a] == '*') return 1;
+    enum { BETWEEN, W, SLASH, TAG, AFTER } st = BETWEEN;
+    int weak = 0, matched = 0;
+    size_t start = 0, elen = strlen(etag);
+    for (size_t i = 0; i < n; i++) {
+        char c = list[i];
+        switch (st) {
+        case BETWEEN:
+            if (c == ' ' || c == '\t' || c == ',') break;
+            if (c == 'W') { weak = 1; st = W; break; }
+            if (c != '"') return 0;
+            weak = 0;
+            start = i;
+            st = TAG;
+            break;
+        case W:
+            if (c != '/') return 0;
+            st = SLASH;
+            break;
+        case SLASH:
+            if (c != '"') return 0;
+            start = i;
+            st = TAG;
+            break;
+        case TAG:
+            if (c != '"') break;
+            if (!(strong && weak) && i + 1 - start == elen && memcmp(list + start, etag, elen) == 0) matched = 1;
+            st = AFTER;
+            break;
+        case AFTER:
+            if (c == ',') st = BETWEEN;
+            else if (c != ' ' && c != '\t') return 0;
+            break;
+        }
+    }
+    return (st == BETWEEN || st == AFTER) && matched;
 }
 
 static void check_parser(const char *buf, size_t size) {
@@ -198,7 +248,20 @@ static void check_range_and_date(const uint8_t *data, size_t size) {
         char d[64];
         CHECK(http_format_date(d, sizeof d, t) > 0 && strcmp(d, v) == 0);
     }
-    (void)http_etag_matches(v, "\"1-2-3\"");
+    /* Against a fixed tag, and against the first quoted string in the value, so that lists which do hold the
+     * tag, in any position and with any junk after it, come up all the time. */
+    char tag[256] = "\"1-2-3\"";
+    const char *q1 = strchr(v, '"'), *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+    for (int k = 0; k < (q2 ? 2 : 1); k++) {
+        if (k == 1) {
+            memcpy(tag, q1, (size_t)(q2 + 1 - q1));
+            tag[q2 + 1 - q1] = '\0';
+        }
+        int weak = http_etag_matches(v, tag), strong = http_etag_matches_strong(v, tag);
+        CHECK(weak == naive_etag_match(v, tag, 0));
+        CHECK(strong == naive_etag_match(v, tag, 1));
+        CHECK(!strong || weak);
+    }
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
