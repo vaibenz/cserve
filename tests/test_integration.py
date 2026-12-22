@@ -1460,6 +1460,26 @@ class TlsTest(unittest.TestCase):
         self.addCleanup(conn.close)
         self.assertTrue(conn.is_closed(wait=5.0))  # server runs with -i 2
 
+    def test_head_that_runs_out_of_time_gets_its_408_over_tls(self):
+        # The 408 for a head that missed its deadline is written by the idle sweep, outside the connection's
+        # state machine, so over TLS it has to go through the session like every other answer. Only plain
+        # HTTP 408s were checked: one written raw to the socket, which the client reads as a broken record,
+        # or none at all, passed every test. Here the deadline (-H 1) comes long before the idle timeout.
+        port, proc = start_server(os.path.join(self.tmp.name, "www"),
+                                  ["-c", self.cert, "-k", self.key, "-H", "1", "-i", "30"])
+        try:
+            s = self.context().wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=5),
+                                           server_hostname="localhost")
+            s.sendall(b"GET /hello.txt HTTP/1.1\r\nHost: a\r\n")
+            data = b""
+            while chunk := s.recv(65536):
+                data += chunk
+            s.close()
+        finally:
+            stop_server(proc)
+        self.assertTrue(data.startswith(b"HTTP/1.1 408 Request Timeout\r\n"), data[:80])
+        self.assertIn(b"Connection: close\r\n", data)
+
     def test_session_freed_when_a_connection_cannot_be_registered(self):
         # epoll_ctl can refuse a new socket (ENOSPC past fs.epoll.max_user_watches). The connection was
         # closed but its TLS session was not freed, a leak per refused client. A preloaded shim makes
