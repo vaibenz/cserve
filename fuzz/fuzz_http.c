@@ -14,7 +14,10 @@
  *   2. A head is never judged before it is complete: every prefix shorter than
  *      the head is INCOMPLETE (or TOO_LARGE once over the size limit).
  *   3. An accepted request is well formed: the head ends in CRLFCRLF, the path
- *      is absolute and NUL terminated, the version is 1.0 or 1.1.
+ *      is absolute and NUL terminated, the version is 1.0 or 1.1. Its last
+ *      segment length and query are what the raw target says: the decoded text
+ *      after the last raw '/', which the directory redirect reads back from
+ *      the end of the path, and the query as sent, up to any fragment.
  *   4. http_path_is_safe agrees with a separate, simple reimplementation of
  *      the rule (no ".." segment, no backslash, absolute), and so does
  *      http_path_is_hidden (a segment starting with a dot, other than "." and
@@ -40,6 +43,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "../src/http.h"
 
@@ -186,6 +190,43 @@ static int naive_range(const char *v, long long size, long long *first, long lon
     return 1;
 }
 
+/* What the parser must report about the target, found again from the raw request line: the decoded text
+ * after the last raw '/' of the path (the directory redirect's Location is built from that many bytes at the
+ * end of req->path) and the raw query. Absolute form loses its scheme and authority first; "*" and the
+ * CONNECT authority form have no path of their own. Decoding is one byte per %XX, no more checks: the
+ * parser already accepted the target. */
+static void check_target_fields(const char *line, const http_request *req) {
+    const char *sp1 = strchr(line, ' ');
+    const char *t = sp1 + 1, *te = strchr(t, ' ');
+    size_t tn = (size_t)(te - t);
+    if (tn > 7 && strncasecmp(t, "http://", 7) == 0) t += 7, tn -= 7;
+    else if (tn > 8 && strncasecmp(t, "https://", 8) == 0) t += 8, tn -= 8;
+    else if (t[0] != '/') tn = 0;
+    else goto origin;
+    while (tn > 0 && *t != '/' && *t != '?' && *t != '#') t++, tn--; /* the authority, or all of "*" */
+origin:;
+    size_t pn = 0;
+    while (pn < tn && t[pn] != '?' && t[pn] != '#') pn++;
+    size_t seg = pn;
+    while (seg > 0 && t[seg - 1] != '/') seg--;
+    char dec[MAX_PATH_LEN];
+    size_t dn = 0;
+    for (size_t i = seg; i < pn; i++) {
+        if (t[i] == '%') {
+            char hx[3] = {t[i + 1], t[i + 2], '\0'};
+            dec[dn++] = (char)strtol(hx, NULL, 16);
+            i += 2;
+        } else {
+            dec[dn++] = t[i];
+        }
+    }
+    size_t plen = strlen(req->path);
+    CHECK(req->last_segment_len == dn && dn <= plen && memcmp(req->path + plen - dn, dec, dn) == 0);
+    size_t qs = pn < tn && t[pn] == '?' ? pn + 1 : tn, qe = qs;
+    while (qe < tn && t[qe] != '#') qe++;
+    CHECK(strlen(req->query) == qe - qs && memcmp(req->query, t + qs, qe - qs) == 0);
+}
+
 static void check_parser(const char *buf, size_t size) {
     http_request req, again;
     parse_result r = http_parse_request(buf, size, &req);
@@ -214,6 +255,7 @@ static void check_parser(const char *buf, size_t size) {
         CHECK(req.content_length >= 0);
         CHECK(http_path_is_safe(req.path) == naive_safe(req.path));
         CHECK(http_path_is_hidden(req.path) == naive_hidden(req.path));
+        check_target_fields(buf + start, &req);
     }
 
     if (head != 0 && head <= MAX_HEADERS_SIZE) {

@@ -103,7 +103,7 @@ make fuzz FUZZ_TIME=600     # needs clang
 
 1. The verdict depends only on the request head: parsing exactly the head, or the head followed by the start of a pipelined request, gives the same result and the same fields.
 2. A head is never judged before it is complete: every shorter prefix is `INCOMPLETE`.
-3. An accepted request is well formed: absolute, NUL terminated path, HTTP/1.0 or 1.1 (a later 1.x is read as 1.1), a head that ends in CRLFCRLF.
+3. An accepted request is well formed: absolute, NUL terminated path, HTTP/1.0 or 1.1 (a later 1.x is read as 1.1), a head that ends in CRLFCRLF. Its last segment length and query match what the raw target says: the decoded text after the last raw `/`, which the directory redirect reads back from the end of the path, and the query as sent.
 4. `http_path_is_safe` and `http_path_is_hidden` agree with separate, deliberately naive implementations of the same rules, so no path that reaches `..` is opened and no dotfile is served, while `/.well-known/` still is.
 5. Percent decoding round trips, and so does `http_url_encode`, which builds a redirect's `Location`: its output is one segment of visible ASCII with no `/` or `:`, and it fits a buffer of exactly its length and no smaller.
 6. A satisfiable `Range` always lies inside the file, and writing it back out parses to the same range. And every verdict (a range, `416`, or the whole file) is the one a separate reading of the rule gives, which keeps the positions as digit strings instead of saturating them.
