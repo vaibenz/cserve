@@ -26,6 +26,9 @@
  *      length plus the NUL, and not one byte smaller.
  *   6. A satisfiable Range lies inside the file (0 <= first <= last < size),
  *      and writing it back out as "bytes=first-last" parses to the same range.
+ *      And every verdict, range, 416 or whole file, is the one a separate
+ *      reading of the rule gives, which keeps the positions as digit strings
+ *      instead of saturating them.
  *   7. The condition headers mean one thing. Any date that parses is canonical:
  *      formatting it again gives back the exact input, so a parsed
  *      If-Modified-Since always means one instant. And an If-None-Match or
@@ -129,6 +132,58 @@ static int naive_etag_match(const char *list, const char *etag, int strong) {
         }
     }
     return (st == BETWEEN || st == AFTER) && matched;
+}
+
+/* Compares a run of decimal digits, of any length, with x >= 0: <0, 0 or >0. */
+static int cmp_dec(const char *d, size_t n, long long x) {
+    while (n > 0 && *d == '0') d++, n--;
+    char xs[32];
+    int xn = snprintf(xs, sizeof xs, "%lld", x);
+    if (x == 0) xn = 0; /* "0" with its zero stripped, like the digits */
+    if (n != (size_t)xn) return n < (size_t)xn ? -1 : 1;
+    return memcmp(d, xs, n);
+}
+
+/* The Range rule written a second way, with no saturation: positions stay digit strings and are only
+ * compared, as text, with each other and with the size, and turned into numbers once they are known to be
+ * below the size. "bytes=" in any case, OWS and commas, one first-last or -suffix, then only OWS and
+ * commas. Returns what http_parse_range must: 1 with the range, -1 for a 416, 0 to send the whole file. */
+static int naive_range(const char *v, long long size, long long *first, long long *last) {
+    static const char unit[] = "bytes";
+    for (int i = 0; i < 5; i++) /* letters only, so case folding cannot make another byte match */
+        if (v[i] != unit[i] && v[i] != unit[i] - 'a' + 'A') return 0;
+    if (v[5] != '=') return 0;
+    const char *p = v + 6;
+    while (*p == ' ' || *p == '\t' || *p == ',') p++;
+    const char *as = p, *bs;
+    size_t an = 0, bn = 0;
+    while (p[an] >= '0' && p[an] <= '9') an++;
+    p += an;
+    if (*p++ != '-') return 0;
+    bs = p;
+    while (p[bn] >= '0' && p[bn] <= '9') bn++;
+    p += bn;
+    if (an == 0 && bn == 0) return 0;
+    while (*p == ' ' || *p == '\t' || *p == ',') p++;
+    if (*p != '\0') return 0;
+    if (an == 0) { /* the last bn digits' worth of bytes */
+        if (cmp_dec(bs, bn, 0) == 0) return -1;
+        if (size == 0) return 0;
+        *first = cmp_dec(bs, bn, size) >= 0 ? 0 : size - strtoll(bs, NULL, 10);
+        *last = size - 1;
+        return 1;
+    }
+    if (bn > 0) { /* last < first is invalid: compared as numbers of any length */
+        const char *x = bs, *y = as;
+        size_t xn = bn, yn = an;
+        while (xn > 0 && *x == '0') x++, xn--;
+        while (yn > 0 && *y == '0') y++, yn--;
+        if (xn < yn || (xn == yn && memcmp(x, y, xn) < 0)) return 0;
+    }
+    if (cmp_dec(as, an, size) >= 0) return -1;
+    *first = strtoll(as, NULL, 10);
+    *last = bn == 0 || cmp_dec(bs, bn, size) >= 0 ? size - 1 : strtoll(bs, NULL, 10);
+    return 1;
 }
 
 static void check_parser(const char *buf, size_t size) {
@@ -241,6 +296,12 @@ static void check_range_and_date(const uint8_t *data, size_t size) {
         long long a2, b2;
         CHECK(http_parse_range(again, fsize, &a2, &b2) == 1 && a2 == a && b2 == b);
     }
+    /* And the verdict is the one the rule gives, not just a range that lies inside the file: a 416 where
+     * the file should be sent, or the file where a range or a 416 should be, broke nothing above. */
+    long long na = -1, nb = -1;
+    int nr = naive_range(v, fsize, &na, &nb);
+    CHECK(r == nr);
+    CHECK(r != 1 || (a == na && b == nb));
 
     long long t = http_parse_date(v);
     /* Only the IMF-fixdate form formats back to itself; the RFC 850 and asctime forms do not. */
