@@ -242,9 +242,11 @@ static int open_beneath(int dirfd, const char *rel) {
     /* EAGAIN means a rename or mount anywhere on the host raced the walk of a ".." in a relative symlink
      * ("../shared/page.html"), so the kernel could not be sure the walk stayed beneath the root, and asks
      * the caller to try again. It was answered 500, so a busy host (rsync or a deploy renaming files into
-     * place) made pages reached through such links fail now and then. A few tries are enough in practice. */
+     * place) made pages reached through such links fail now and then. Each try fails only if a rename lands
+     * during its walk, but with another process renaming in a tight loop eight in a row still did now and
+     * then, a 503 for a page that was there. 64 is ample, and costs nothing unless renames keep racing. */
     int fd = -1;
-    for (int tries = 0; tries < 8; tries++) {
+    for (int tries = 0; tries < 64; tries++) {
         fd = (int)syscall(SYS_openat2, dirfd, rel, &how, sizeof how);
         if (fd >= 0 || errno != EAGAIN) break;
     }
