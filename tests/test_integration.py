@@ -761,6 +761,11 @@ class ServerTest(unittest.TestCase):
         for bad in ('"stale", *', "*junk"):  # "*" mixed into a list is malformed: no 304
             r, body = self.fetch("/hello.txt", **{"If-None-Match": bad})
             self.assertEqual((r.status, body), (200, b"hello world\n"), bad)
+        # The lines of a list header are one list (RFC 9110 section 5.3): the tag on the second line
+        # gets the 304. Both lines used to be dropped, so a matching revalidation got the whole file.
+        c = self.raw()
+        c.send(f'GET /hello.txt HTTP/1.1\r\nHost: a\r\nIf-None-Match: "a"\r\nIf-None-Match: {etag}\r\n\r\n'.encode())
+        self.assertEqual(c.response()[0], 304)
 
     def test_if_modified_since(self):
         r, _ = self.fetch("/hello.txt")
@@ -782,9 +787,11 @@ class ServerTest(unittest.TestCase):
         # If-None-Match takes precedence: a stale ETag means 200 even with a current date.
         r, _ = self.fetch("/hello.txt", **{"If-None-Match": '"stale"', "If-Modified-Since": lm})
         self.assertEqual(r.status, 200)
-        # Even an If-None-Match the parser drops (sent twice, empty, or too long) still overrides the
-        # date: the client named versions, and falling back to the date would 304 a stale copy.
-        for inm in ['If-None-Match: "a"\r\nIf-None-Match: "b"', "If-None-Match:", 'If-None-Match: "' + "x" * 600 + '"']:
+        # Even an If-None-Match the parser drops (empty, or too long) still overrides the date: the
+        # client named versions, and falling back to the date would 304 a stale copy. Two lines naming
+        # only other versions are one list of other versions, so the date is not looked at either.
+        for inm in ['If-None-Match: "a"\r\nIf-None-Match: "b"', "If-None-Match:", 'If-None-Match: "' + "x" * 600 + '"',
+                    'If-None-Match: "a"\r\nIf-None-Match: "' + "x" * 500 + '"']:
             c = self.raw()
             c.send(f"GET /hello.txt HTTP/1.1\r\nHost: a\r\n{inm}\r\nIf-Modified-Since: {lm}\r\n\r\n".encode())
             self.assertEqual(c.response()[0], 200, inm[:40])
@@ -808,11 +815,22 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(c.response(head_only=True)[0], 412)
         c.send(b"GET /hello.txt HTTP/1.1\r\nHost: a\r\n\r\n")
         self.assertEqual(c.response()[0], 200)
-        # One the parser drops (sent twice, empty, or too long) cannot be checked, so it fails too.
-        for im in [f"If-Match: {etag}\r\nIf-Match: {etag}", "If-Match:", 'If-Match: "' + "x" * 600 + '"']:
+        # One the parser drops (empty, or too long, alone or once its lines are joined) cannot be checked,
+        # so it fails too. A line that is dropped is not brought back by a later one holding the tag.
+        for im in ["If-Match:", 'If-Match: "' + "x" * 600 + '"', f'If-Match: "{"x" * 500}"\r\nIf-Match: {etag}',
+                   f"If-Match:\r\nIf-Match: {etag}", f'If-Match: "{"x" * 600}"\r\nIf-Match: {etag}']:
             c = self.raw()
             c.send(f"GET /hello.txt HTTP/1.1\r\nHost: a\r\n{im}\r\n\r\n".encode())
             self.assertEqual(c.response()[0], 412, im[:40])
+        # Two lines are one list (RFC 9110 section 5.3), so the tag on either line lets a resumed download
+        # have its bytes. Both lines used to be dropped and the download refused with 412.
+        for im in [f'If-Match: "stale"\r\nIf-Match: {etag}', f"If-Match: {etag}\r\nIf-Match: {etag}"]:
+            c = self.raw()
+            c.send(f"GET /hello.txt HTTP/1.1\r\nHost: a\r\nRange: bytes=0-4\r\n{im}\r\n\r\n".encode())
+            self.assertEqual(c.response()[0], 206, im[:40])
+        c = self.raw()
+        c.send(f'GET /hello.txt HTTP/1.1\r\nHost: a\r\nIf-Match: "stale"\r\nIf-Match: "older"\r\n\r\n'.encode())
+        self.assertEqual(c.response()[0], 412)
 
     def test_if_unmodified_since(self):
         # The date form of If-Match: a file modified after the date fails with 412 instead of handing

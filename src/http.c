@@ -177,6 +177,33 @@ static void copy_value(char *dst, size_t dstsz, const char *v, size_t n, unsigne
     dst[n] = '\0';
 }
 
+/*
+ * The same for a list header (If-None-Match, If-Match: "*" or a list of tags), except that a second line
+ * is joined onto the first. RFC 9110 section 5.3 says the lines of a list field mean their values joined
+ * by commas, so If-Match sent as two lines is one list, not an ambiguity. Dropping both used to answer
+ * a resumed download whose tag matched with 412, and a revalidation with a matching tag with the whole
+ * file. A line that is empty or does not fit drops the whole list, and `dropped` keeps a later line from
+ * bringing back part of it: what is left could match where the full list would not.
+ */
+static void join_value(char *dst, size_t dstsz, const char *v, size_t n, unsigned *seen, unsigned *dropped,
+                       unsigned bit) {
+    if (*dropped & bit) return;
+    size_t cur = *seen & bit ? strlen(dst) : 0;
+    size_t need = cur + (cur ? 2 : 0) + n;
+    *seen |= bit;
+    if (n == 0 || need >= dstsz) {
+        dst[0] = '\0';
+        *dropped |= bit;
+        return;
+    }
+    if (cur) {
+        memcpy(dst + cur, ", ", 2);
+        cur += 2;
+    }
+    memcpy(dst + cur, v, n);
+    dst[cur + n] = '\0';
+}
+
 static parse_result parse_head(const char *buf, size_t len, http_request *req) {
     const char *end = find_head_end(buf, len);
     if (!end) return len >= MAX_HEADERS_SIZE ? PARSE_TOO_LARGE : PARSE_INCOMPLETE;
@@ -292,7 +319,7 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
 
     /* Header fields */
     int saw_host = 0, saw_close = 0, saw_keep_alive = 0;
-    unsigned seen = 0;
+    unsigned seen = 0, dropped = 0;
     req->content_length = -1;
     const char *p = line_end + 2;
     while (p < limit) {
@@ -334,12 +361,12 @@ static parse_result parse_head(const char *buf, size_t len, http_request *req) {
         } else if (ieq(p, name_len, "Range")) {
             copy_value(req->range, sizeof req->range, v, v_len, &seen, 1);
         } else if (ieq(p, name_len, "If-None-Match")) {
-            copy_value(req->if_none_match, sizeof req->if_none_match, v, v_len, &seen, 2);
+            join_value(req->if_none_match, sizeof req->if_none_match, v, v_len, &seen, &dropped, 2);
             req->has_if_none_match = 1;
         } else if (ieq(p, name_len, "If-Modified-Since")) {
             copy_value(req->if_modified_since, sizeof req->if_modified_since, v, v_len, &seen, 4);
         } else if (ieq(p, name_len, "If-Match")) {
-            copy_value(req->if_match, sizeof req->if_match, v, v_len, &seen, 16);
+            join_value(req->if_match, sizeof req->if_match, v, v_len, &seen, &dropped, 16);
             req->has_if_match = 1;
         } else if (ieq(p, name_len, "If-Unmodified-Since")) {
             copy_value(req->if_unmodified_since, sizeof req->if_unmodified_since, v, v_len, &seen, 32);

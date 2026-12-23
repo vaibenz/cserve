@@ -423,7 +423,7 @@ static void build_response(conn *c, const http_request *req) {
     }
 
     /* Conditional GET (RFC 9110 section 13): If-None-Match wins over If-Modified-Since, even when
-     * the parser dropped it (empty, too long, or sent twice). Then nothing can match and the file is
+     * the parser dropped it (empty, or too long once its lines are joined). Then nothing can match and the file is
      * sent: falling back to the date would answer 304 to a client whose tags all name other versions. */
     int not_modified = 0;
     if (req->has_if_none_match) {

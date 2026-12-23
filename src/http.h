@@ -47,7 +47,9 @@ typedef struct {
     /* 1 if an If-Range header was sent at all, even one dropped above (empty, too long or repeated).
      * A Range under a condition that cannot be checked must not be served unconditionally. */
     int has_if_range;
-    /* The same for If-None-Match: once sent, If-Modified-Since is ignored (RFC 9110 section 13.1.3). */
+    /* The same for If-None-Match: once sent, If-Modified-Since is ignored (RFC 9110 section 13.1.3).
+     * If-None-Match and If-Match are lists, so their repeated lines are joined with ", " (RFC 9110
+     * section 5.3), and the list is dropped only when a line is empty or the whole does not fit. */
     int has_if_none_match;
     /* If-Match, and whether it was sent at all: one that was sent but dropped cannot be checked, so the
      * file is not sent (412) rather than sent as if the client had asked for no particular version. */

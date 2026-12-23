@@ -561,13 +561,26 @@ static void test_conditional_helpers(void) {
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Range:\r\n\r\n", &r) == PARSE_OK);
     CHECK(r.if_range[0] == 0 && r.has_if_range);
     CHECK(!r.has_if_none_match);
+    /* If-None-Match and If-Match are lists, so their lines are joined into one (RFC 9110 section 5.3). */
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-None-Match: \"a\"\r\nIf-None-Match: \"b\"\r\n\r\n", &r) == PARSE_OK);
+    CHECK(strcmp(r.if_none_match, "\"a\", \"b\"") == 0 && r.has_if_none_match);
+    /* An empty line drops the list, and a later line does not bring part of it back. */
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-None-Match:\r\nIf-None-Match: \"b\"\r\n\r\n", &r) == PARSE_OK);
     CHECK(r.if_none_match[0] == 0 && r.has_if_none_match);
     CHECK(!r.has_if_match);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Match: \"a\"\r\n\r\n", &r) == PARSE_OK);
     CHECK(strcmp(r.if_match, "\"a\"") == 0 && r.has_if_match);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Match: \"a\"\r\nIf-Match: \"a\"\r\n\r\n", &r) == PARSE_OK);
-    CHECK(r.if_match[0] == 0 && r.has_if_match);
+    CHECK(strcmp(r.if_match, "\"a\", \"a\"") == 0 && r.has_if_match);
+    {
+        /* Lines that together pass the limit drop the whole list, and a third line does not start a new one. */
+        char req[1600], big[400];
+        memset(big, 'x', sizeof big - 1);
+        big[sizeof big - 1] = '\0';
+        snprintf(req, sizeof req, "GET / HTTP/1.1\r\nHost: a\r\nIf-Match: \"%s\"\r\nIf-Match: \"%s\"\r\nIf-Match: \"a\"\r\n\r\n",
+                 big, big);
+        CHECK(parse(req, &r) == PARSE_OK && r.if_match[0] == 0 && r.has_if_match);
+    }
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nIf-Unmodified-Since: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n", &r) ==
           PARSE_OK);
     CHECK(strcmp(r.if_unmodified_since, "Sun, 06 Nov 1994 08:49:37 GMT") == 0);
