@@ -427,6 +427,44 @@ static void test_helpers(void) {
     CHECK(http_format_head(buf, 16, 200, "text/plain", 1, 1, "") == -1);
 }
 
+/* Parses a request with one header "name: <value of len bytes>" followed by "If-None-Match: \"n\"", and
+ * returns 1 if it was accepted. The value is fill repeated after prefix. */
+static int parse_with_value(const char *name, const char *prefix, char fill, size_t len, http_request *r) {
+    static char value[MAX_ETAGS_LEN + 8], req[MAX_ETAGS_LEN + 128];
+    size_t pn = strlen(prefix);
+    memcpy(value, prefix, pn);
+    memset(value + pn, fill, len - pn);
+    value[len] = '\0';
+    snprintf(req, sizeof req, "GET / HTTP/1.1\r\nHost: a\r\n%s: %s\r\nIf-None-Match: \"n\"\r\n\r\n", name, value);
+    return parse(req, r) == PARSE_OK;
+}
+
+/* A copied header value is kept up to one byte less than its buffer, which leaves room for the NUL, and
+ * dropped from its full size up. Kept at the full size, it would end without a NUL inside its own array, so
+ * reading it runs on into the next field, and the NUL written past it lands on that field's first byte. */
+static void test_header_value_limits(void) {
+    http_request r;
+    CHECK(parse_with_value("Range", "bytes=0-", '9', MAX_RANGE_LEN - 1, &r));
+    CHECK(strlen(r.range) == MAX_RANGE_LEN - 1 && strcmp(r.if_none_match, "\"n\"") == 0);
+    CHECK(parse_with_value("Range", "bytes=0-", '9', MAX_RANGE_LEN, &r));
+    CHECK(r.range[0] == '\0' && strcmp(r.if_none_match, "\"n\"") == 0);
+    CHECK(parse_with_value("If-Modified-Since", "", 'x', MAX_DATE_LEN - 1, &r));
+    CHECK(strlen(r.if_modified_since) == MAX_DATE_LEN - 1);
+    CHECK(parse_with_value("If-Modified-Since", "", 'x', MAX_DATE_LEN, &r) && r.if_modified_since[0] == '\0');
+    CHECK(parse_with_value("If-Range", "\"", 'x', MAX_ETAGS_LEN - 1, &r));
+    CHECK(strlen(r.if_range) == MAX_ETAGS_LEN - 1 && r.has_if_range);
+    CHECK(parse_with_value("If-Range", "\"", 'x', MAX_ETAGS_LEN, &r) && r.if_range[0] == '\0' && r.has_if_range);
+    CHECK(parse_with_value("If-Unmodified-Since", "", 'x', MAX_DATE_LEN, &r) && r.if_unmodified_since[0] == '\0');
+    /* A list is held to the same limit once its lines are joined: "\"n\"" and ", " take 5 bytes. */
+    CHECK(parse_with_value("If-None-Match", "\"", 'x', MAX_ETAGS_LEN - 6, &r));
+    CHECK(strlen(r.if_none_match) == MAX_ETAGS_LEN - 1);
+    CHECK(parse_with_value("If-None-Match", "\"", 'x', MAX_ETAGS_LEN - 5, &r));
+    CHECK(r.if_none_match[0] == '\0' && r.has_if_none_match);
+    /* Spaces and tabs around a value are not part of it. */
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nRange:\t bytes=0-5 \t\r\nIf-Range: \t\"e\"\t\r\n\r\n", &r) == PARSE_OK);
+    CHECK(strcmp(r.range, "bytes=0-5") == 0 && strcmp(r.if_range, "\"e\"") == 0);
+}
+
 static void test_range(void) {
     long long a, b;
     CHECK(http_parse_range("bytes=0-499", 1000, &a, &b) == 1 && a == 0 && b == 499);
@@ -604,6 +642,7 @@ int main(void) {
     test_url_decode();
     test_hidden_paths();
     test_helpers();
+    test_header_value_limits();
     test_range();
     test_conditional_helpers();
     printf("%d/%d parser checks passed\n", checks - failures, checks);
