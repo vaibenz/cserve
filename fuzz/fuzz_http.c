@@ -17,7 +17,10 @@
  *      is absolute and NUL terminated, the version is 1.0 or 1.1. Its last
  *      segment length and query are what the raw target says: the decoded text
  *      after the last raw '/', which the directory redirect reads back from
- *      the end of the path, and the query as sent, up to any fragment.
+ *      the end of the path, and the query as sent, up to any fragment. And
+ *      its body ends where a separate reading of the head says: no
+ *      Transfer-Encoding line, and the value of every Content-Length line
+ *      (0 without one) as its body length, so no request can be smuggled.
  *   4. http_path_is_safe agrees with a separate, simple reimplementation of
  *      the rule (no ".." segment, no backslash, absolute), and so does
  *      http_path_is_hidden (a segment starting with a dot, other than "." and
@@ -227,6 +230,42 @@ origin:;
     CHECK(strlen(req->query) == qe - qs && memcmp(req->query, t + qs, qe - qs) == 0);
 }
 
+/* 1 if the header name n[0..len) is want, compared a byte at a time with ASCII letters folded to lower case. */
+static int naive_name_is(const char *n, size_t len, const char *want) {
+    if (len != strlen(want)) return 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = n[i] >= 'A' && n[i] <= 'Z' ? (char)(n[i] - 'A' + 'a') : n[i];
+        if (c != want[i]) return 0;
+    }
+    return 1;
+}
+
+/* Where an accepted request's body ends, read again from the raw head: no Transfer-Encoding line at all, since
+ * bodies are only ever framed by length here, and a body length that is the value of every Content-Length line,
+ * or 0 without one. Request smuggling is two parsers disagreeing on exactly this, so a front proxy that frames
+ * the body by Transfer-Encoding while the server takes it for the next request must never get an OK. */
+static void check_framing(const char *h, size_t n, const http_request *req) {
+    const char *p = memchr(h, '\n', n) + 1, *end = h + n - 2; /* past the request line, before the empty line */
+    int saw_length = 0;
+    while (p < end) {
+        const char *eol = p;
+        while (eol[0] != '\r' || eol[1] != '\n') eol++;
+        const char *colon = memchr(p, ':', (size_t)(eol - p));
+        const char *v = colon + 1, *ve = eol;
+        while (v < ve && (*v == ' ' || *v == '\t')) v++;
+        while (ve > v && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+        CHECK(!naive_name_is(p, (size_t)(colon - p), "transfer-encoding"));
+        if (naive_name_is(p, (size_t)(colon - p), "content-length")) {
+            CHECK(ve > v);
+            for (const char *d = v; d < ve; d++) CHECK(*d >= '0' && *d <= '9');
+            CHECK(cmp_dec(v, (size_t)(ve - v), req->content_length) == 0);
+            saw_length = 1;
+        }
+        p = eol + 2;
+    }
+    if (!saw_length) CHECK(req->content_length == 0);
+}
+
 static void check_parser(const char *buf, size_t size) {
     http_request req, again;
     parse_result r = http_parse_request(buf, size, &req);
@@ -256,6 +295,7 @@ static void check_parser(const char *buf, size_t size) {
         CHECK(http_path_is_safe(req.path) == naive_safe(req.path));
         CHECK(http_path_is_hidden(req.path) == naive_hidden(req.path));
         check_target_fields(buf + start, &req);
+        check_framing(buf + start, head - start, &req);
     }
 
     if (head != 0 && head <= MAX_HEADERS_SIZE) {
