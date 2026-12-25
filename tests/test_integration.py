@@ -652,6 +652,44 @@ class ServerTest(unittest.TestCase):
         except (ConnectionResetError, BrokenPipeError):
             self.fail("closed as a slow reader after %d bytes at 3 KB/s" % got)
 
+    def test_file_cut_short_mid_download_closes_the_connection(self):
+        # A file truncated while it is being sent (a log rotated, a deploy rewriting it in place) makes
+        # sendfile return 0 with bytes of the response still owed, and nothing can ever complete it, so the
+        # connection must close at once. No test ever shrank a file under a download: taking that 0 as
+        # "would block" waits for an EPOLLOUT that brings no more bytes, until the idle sweep, here 30 s.
+        root = tempfile.mkdtemp(dir=self.tmp.name)
+        path = os.path.join(root, "shrinking.bin")
+        with open(path, "wb") as f:
+            f.write(self.big)
+        port, proc = start_server(root, ["-t", "1", "-i", "30"])
+        self.addCleanup(stop_server, proc)
+        sock = socket.socket()
+        self.addCleanup(sock.close)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)  # so the server is still sending
+        sock.connect(("127.0.0.1", port))
+        sock.settimeout(5)
+        sock.sendall(get(port, "/shrinking.bin"))
+        data = b""
+        while b"\r\n\r\n" not in data:
+            data += sock.recv(16384)
+        self.assertTrue(data.startswith(b"HTTP/1.1 200 "), data[:40])
+        os.truncate(path, 0)
+        got = len(data)
+        try:
+            while chunk := sock.recv(65536):
+                got += len(chunk)
+        except socket.timeout:
+            self.fail("still open 5 s after the file was cut short, %d bytes in" % got)
+        except ConnectionResetError:
+            pass
+        self.assertLess(got, len(self.big))
+        with open(path, "wb") as f:
+            f.write(b"back")
+        conn = RawConn(port)  # and the worker carries on
+        self.addCleanup(conn.close)
+        conn.send(get(port, "/shrinking.bin"))
+        self.assertEqual(conn.response()[::2], (200, b"back"))
+
     def test_stalled_reader_is_still_reaped(self):
         # The other side of the same rule: a client that stops reading mid download acknowledges
         # nothing, so it is closed once the idle timeout passes.
@@ -1422,6 +1460,45 @@ class TlsTest(unittest.TestCase):
             c.request("GET", "/hello.txt")
             r = c.getresponse()
             self.assertEqual((r.status, r.read()), (200, b"hello world\n"))
+
+    def test_file_cut_short_mid_download_closes_the_connection_over_tls(self):
+        # Over TLS the file is read with pread, which returns 0 once the file is shorter than the response
+        # says. That must close the connection just the same, not wait for the socket to drain: no later
+        # read can bring the bytes the response still owes.
+        root = tempfile.mkdtemp(dir=self.tmp.name)
+        path = os.path.join(root, "shrinking.bin")
+        with open(path, "wb") as f:
+            f.write(self.big)
+        port, proc = start_server(root, ["-c", self.cert, "-k", self.key, "-t", "1", "-i", "30"])
+        self.addCleanup(stop_server, proc)
+        raw = socket.socket()
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)  # so the server is still sending
+        raw.connect(("127.0.0.1", port))
+        raw.settimeout(5)
+        s = self.context().wrap_socket(raw, server_hostname="localhost")
+        self.addCleanup(s.close)
+        s.sendall(get(port, "/shrinking.bin"))
+        data = b""
+        while b"\r\n\r\n" not in data:
+            data += s.recv(16384)
+        self.assertTrue(data.startswith(b"HTTP/1.1 200 "), data[:40])
+        os.truncate(path, 0)
+        got = len(data)
+        try:
+            while chunk := s.recv(65536):
+                got += len(chunk)
+        except socket.timeout:
+            self.fail("still open 5 s after the file was cut short, %d bytes in" % got)
+        except (ssl.SSLEOFError, ConnectionResetError):
+            pass  # closed with records still queued, so no close_notify after them
+        self.assertLess(got, len(self.big))
+        with open(path, "wb") as f:
+            f.write(b"back")
+        c = http.client.HTTPSConnection("localhost", port, timeout=5, context=self.context())
+        self.addCleanup(c.close)
+        c.request("GET", "/shrinking.bin")  # and the worker carries on
+        r = c.getresponse()
+        self.assertEqual((r.status, r.read()), (200, b"back"))
 
     def test_slow_reader_over_tls(self):
         # Partial and would-block TLS writes must resume with exactly the bytes that were pending.

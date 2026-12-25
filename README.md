@@ -30,7 +30,7 @@ On a 2 vCPU cloud VM it serves about 139,000 requests per second for a small pag
 * A connection cap that evicts the longest idle keep alive connection, and no busy loop when out of file descriptors
 
 **Testing**
-* 378 parser unit checks, 93 end to end tests (plain, TLS and attacks), all under AddressSanitizer and UndefinedBehaviorSanitizer
+* 378 parser unit checks, 95 end to end tests (plain, TLS and attacks), all under AddressSanitizer and UndefinedBehaviorSanitizer
 * A libFuzzer harness with property checks, run in CI
 
 ## Architecture
@@ -132,9 +132,9 @@ make test          # parser unit tests + end to end tests, both under ASan and U
 
 The end to end suite (`tests/test_integration.py`, standard library only) starts the real binary and checks:
 
-* **HTTP**: keep alive, pipelining (with a stray CRLF between requests, which RFC 9112 says to ignore), requests split across packets, SHA 256 integrity of an 8 MB transfer, 64 concurrent clients, the error statuses (and no body after any answer to `HEAD`, so a kept connection stays in step), path traversal attempts including an encoded `%2e%2e`, extra leading slashes (`//hello.txt`, `//etc/passwd`), a symlink out of the root and a directory index.html symlinked elsewhere inside it (served, even while another process renames files) or outside it (refused), hidden `.git/` and `.env` files, and no file left open after any answer, a `304` or a download the client abandons included
+* **HTTP**: keep alive, pipelining (with a stray CRLF between requests, which RFC 9112 says to ignore), requests split across packets, SHA 256 integrity of an 8 MB transfer, 64 concurrent clients, the error statuses (and no body after any answer to `HEAD`, so a kept connection stays in step), path traversal attempts including an encoded `%2e%2e`, extra leading slashes (`//hello.txt`, `//etc/passwd`), a symlink out of the root and a directory index.html symlinked elsewhere inside it (served, even while another process renames files) or outside it (refused), hidden `.git/` and `.env` files, no file left open after any answer, a `304` or a download the client abandons included, and a file cut short in the middle of its download, which closes the connection at once
 * **Ranges and conditions**: every range form, unsatisfiable and ignored ranges, `If-None-Match` lists, `If-Modified-Since`, `If-Range`, `If-Match`, `If-Unmodified-Since`, an `ETag` that changes when only the nanosecond mtime does, and a download resumed over one keep alive connection
-* **TLS**: handshake and ALPN, keep alive, pipelining, integrity, a range (and the next answer on its connection, so a range never runs past its last byte), a slow reader, 32 concurrent clients, a plaintext client dropped, an `http/1.0` only client served, an h2 only client refused, a stalled handshake reaped, a request head that misses its deadline answered `408` through the session, and no TLS session leaked when `epoll` refuses a new connection
+* **TLS**: handshake and ALPN, keep alive, pipelining, integrity, a range (and the next answer on its connection, so a range never runs past its last byte), a file cut short mid download, a slow reader, 32 concurrent clients, a plaintext client dropped, an `http/1.0` only client served, an h2 only client refused, a stalled handshake reaped, a request head that misses its deadline answered `408` through the session, and no TLS session leaked when `epoll` refuses a new connection
 * **Attacks**: Slowloris gets `408` at the deadline, 50 attackers at once do not stop service, eviction and refusal at the cap (eviction past a download in progress included), a slow reader that is still taking data is kept, a trickle reader is reaped, a stalled reader is reaped, and 100 clients against 64 descriptors
 
 ## Benchmarks
