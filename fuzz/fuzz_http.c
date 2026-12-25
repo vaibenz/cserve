@@ -21,6 +21,10 @@
  *      its body ends where a separate reading of the head says: no
  *      Transfer-Encoding line, and the value of every Content-Length line
  *      (0 without one) as its body length, so no request can be smuggled.
+ *      Its method, version and keep_alive are what a separate reading of the
+ *      request line and of every Connection line gives: kept unless a
+ *      Connection element is the token "close", and for HTTP/1.0 only when
+ *      one is "keep-alive".
  *   4. http_path_is_safe agrees with a separate, simple reimplementation of
  *      the rule (no ".." segment, no backslash, absolute), and so does
  *      http_path_is_hidden (a segment starting with a dot, other than "." and
@@ -266,6 +270,44 @@ static void check_framing(const char *h, size_t n, const http_request *req) {
     if (!saw_length) CHECK(req->content_length == 0);
 }
 
+/* What the request line and the Connection lines say, read again from the raw head: the method is GET or HEAD
+ * only when it is exactly that, the version is 1.0 only for "HTTP/1.0", and the connection is kept unless a
+ * Connection line lists the token "close", and for HTTP/1.0 only when one lists "keep-alive". Each comma
+ * separated element is one token once spaces and tabs around it are gone, in whatever line it comes. This
+ * decides whether a connection closes after its answer, and a close the client never asked for, or a kept
+ * connection it thinks is closing, puts the two out of step about where the next answer starts. */
+static void check_line_and_connection(const char *h, size_t n, const http_request *req) {
+    const char *eol = memchr(h, '\r', n), *sp = memchr(h, ' ', n);
+    size_t mlen = (size_t)(sp - h);
+    http_method m = M_OTHER;
+    if (mlen == 3 && memcmp(h, "GET", 3) == 0) m = M_GET;
+    if (mlen == 4 && memcmp(h, "HEAD", 4) == 0) m = M_HEAD;
+    CHECK(req->method == m);
+    int minor = memcmp(eol - 8, "HTTP/1.0", 8) == 0 ? 0 : 1;
+    CHECK(req->version_minor == minor);
+    int close = 0, keep = 0;
+    const char *p = eol + 2, *end = h + n - 2;
+    while (p < end) {
+        const char *le = p;
+        while (le[0] != '\r' || le[1] != '\n') le++;
+        const char *colon = memchr(p, ':', (size_t)(le - p));
+        if (naive_name_is(p, (size_t)(colon - p), "connection")) {
+            for (const char *t = colon + 1; t <= le;) {
+                const char *te = t;
+                while (te < le && *te != ',') te++;
+                const char *a = t, *b = te;
+                while (a < b && (*a == ' ' || *a == '\t')) a++;
+                while (b > a && (b[-1] == ' ' || b[-1] == '\t')) b--;
+                if (naive_name_is(a, (size_t)(b - a), "close")) close = 1;
+                if (naive_name_is(a, (size_t)(b - a), "keep-alive")) keep = 1;
+                t = te + 1;
+            }
+        }
+        p = le + 2;
+    }
+    CHECK(req->keep_alive == (minor == 1 ? !close : keep && !close));
+}
+
 static void check_parser(const char *buf, size_t size) {
     http_request req, again;
     parse_result r = http_parse_request(buf, size, &req);
@@ -296,6 +338,7 @@ static void check_parser(const char *buf, size_t size) {
         CHECK(http_path_is_hidden(req.path) == naive_hidden(req.path));
         check_target_fields(buf + start, &req);
         check_framing(buf + start, head - start, &req);
+        check_line_and_connection(buf + start, head - start, &req);
     }
 
     if (head != 0 && head <= MAX_HEADERS_SIZE) {
