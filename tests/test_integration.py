@@ -1409,6 +1409,20 @@ class TlsTest(unittest.TestCase):
         r = c.getresponse()
         self.assertEqual((r.status, r.read()), (206, self.big[a:b + 1]))
 
+    def test_range_stops_at_its_last_byte_over_tls(self):
+        # The TLS path reads the file itself, a record at a time, and each read must stop at the range's last
+        # byte. A client reads exactly Content-Length bytes, so a range that went on to the end of its record
+        # still read correctly on its own: only the next answer on the connection shows it, with file bytes
+        # where its status line should be. Neither range ends on a record boundary.
+        c = self.https()
+        for a, b in [(100, 20_000), (16_384, 5_000_000)]:
+            c.request("GET", "/big.bin", headers={"Range": "bytes=%d-%d" % (a, b)})
+            r = c.getresponse()
+            self.assertEqual((r.status, r.read()), (206, self.big[a:b + 1]))
+            c.request("GET", "/hello.txt")
+            r = c.getresponse()
+            self.assertEqual((r.status, r.read()), (200, b"hello world\n"))
+
     def test_slow_reader_over_tls(self):
         # Partial and would-block TLS writes must resume with exactly the bytes that were pending.
         s = self.tls_socket()
