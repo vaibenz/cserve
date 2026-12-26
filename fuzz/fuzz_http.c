@@ -24,7 +24,11 @@
  *      Its method, version and keep_alive are what a separate reading of the
  *      request line and of every Connection line gives: kept unless a
  *      Connection element is the token "close", and for HTTP/1.0 only when
- *      one is "keep-alive".
+ *      one is "keep-alive". Its condition headers hold what a separate reading
+ *      of their lines gives: Range, If-Range and the dates from their one line,
+ *      dropped when empty, too long or sent twice, the If-None-Match and
+ *      If-Match lines joined with ", ", dropped whole when one is empty or the
+ *      list too long, and each "was it sent" flag set by any line at all.
  *   4. http_path_is_safe agrees with a separate, simple reimplementation of
  *      the rule (no ".." segment, no backslash, absolute), and so does
  *      http_path_is_hidden (a segment starting with a dot, other than "." and
@@ -308,6 +312,56 @@ static void check_line_and_connection(const char *h, size_t n, const http_reques
     CHECK(req->keep_alive == (minor == 1 ? !close : keep && !close));
 }
 
+/* The value an accepted request must carry for one condition header, read again from the raw head, and whether
+ * any line of it was sent. A single value (Range, If-Range, the dates) is kept only from the one line that holds
+ * it, when it is not empty and leaves room for the NUL in its cap bytes; a second line drops it, since two Range
+ * lines are ambiguous. A list (If-None-Match, If-Match) is every line joined with ", ", and one empty line, or a
+ * list too long once joined, drops the whole list. A value that is dropped must stay dropped: what is left of it
+ * could earn a 304, pass If-Match or select a range the full set of lines would not. */
+static void expect_value(const char *h, size_t n, const char *name, int list, size_t cap, char *out, int *sent) {
+    const char *p = memchr(h, '\n', n) + 1, *end = h + n - 2;
+    size_t len = 0;
+    int lines = 0, bad = 0;
+    while (p < end) {
+        const char *eol = p;
+        while (eol[0] != '\r' || eol[1] != '\n') eol++;
+        const char *colon = memchr(p, ':', (size_t)(eol - p));
+        const char *v = colon + 1, *ve = eol;
+        while (v < ve && (*v == ' ' || *v == '\t')) v++;
+        while (ve > v && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+        if (naive_name_is(p, (size_t)(colon - p), name)) {
+            size_t vn = (size_t)(ve - v), at = lines ? len + 2 : 0;
+            if (vn == 0 || at + vn >= cap || (!list && lines > 0)) bad = 1;
+            if (!bad) {
+                if (lines) memcpy(out + len, ", ", 2);
+                memcpy(out + at, v, vn);
+                len = at + vn;
+            }
+            lines++;
+        }
+        p = eol + 2;
+    }
+    out[bad ? 0 : len] = '\0';
+    *sent = lines > 0;
+}
+
+static void check_condition_values(const char *h, size_t n, const http_request *req) {
+    char v[MAX_ETAGS_LEN];
+    int sent;
+    expect_value(h, n, "range", 0, MAX_RANGE_LEN, v, &sent);
+    CHECK(strcmp(req->range, v) == 0);
+    expect_value(h, n, "if-modified-since", 0, MAX_DATE_LEN, v, &sent);
+    CHECK(strcmp(req->if_modified_since, v) == 0);
+    expect_value(h, n, "if-unmodified-since", 0, MAX_DATE_LEN, v, &sent);
+    CHECK(strcmp(req->if_unmodified_since, v) == 0);
+    expect_value(h, n, "if-range", 0, MAX_ETAGS_LEN, v, &sent);
+    CHECK(strcmp(req->if_range, v) == 0 && req->has_if_range == sent);
+    expect_value(h, n, "if-none-match", 1, MAX_ETAGS_LEN, v, &sent);
+    CHECK(strcmp(req->if_none_match, v) == 0 && req->has_if_none_match == sent);
+    expect_value(h, n, "if-match", 1, MAX_ETAGS_LEN, v, &sent);
+    CHECK(strcmp(req->if_match, v) == 0 && req->has_if_match == sent);
+}
+
 static void check_parser(const char *buf, size_t size) {
     http_request req, again;
     parse_result r = http_parse_request(buf, size, &req);
@@ -339,6 +393,7 @@ static void check_parser(const char *buf, size_t size) {
         check_target_fields(buf + start, &req);
         check_framing(buf + start, head - start, &req);
         check_line_and_connection(buf + start, head - start, &req);
+        check_condition_values(buf + start, head - start, &req);
     }
 
     if (head != 0 && head <= MAX_HEADERS_SIZE) {
