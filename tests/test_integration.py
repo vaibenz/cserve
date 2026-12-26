@@ -426,6 +426,26 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([conn.response()[0] for _ in range(3)], [200, 200, 404])
         conn.close()
 
+    def test_client_that_shuts_its_write_side_gets_every_answer(self):
+        # "printf 'GET ...' | nc -N" and many scripts send their requests and then shut their write side
+        # at once, so the end of the stream arrives with, or just after, the requests. It is the end of
+        # what the client sends, not a hang up: every request already sent is answered, a large file whole,
+        # and only then is the connection closed, at once rather than at the idle sweep. No test ever shut
+        # a write side, so reading the end of the stream as an error, or closing as soon as it was seen,
+        # dropped those answers and passed everything else.
+        conn = self.raw()
+        # The large file first: it cannot fit the socket buffers, so the end of the stream is in before it
+        # is all sent, and two requests are still waiting behind it.
+        conn.send(get(self.port, "/big.bin") + get(self.port, "/hello.txt") + get(self.port, "/missing"))
+        conn.sock.shutdown(socket.SHUT_WR)
+        status, _, body = conn.response()
+        self.assertEqual(status, 200)
+        self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(self.big).digest())
+        status, _, body = conn.response()
+        self.assertEqual((status, body), (200, b"hello world\n"))
+        self.assertEqual(conn.response()[0], 404)
+        self.assertTrue(conn.is_closed(wait=1.0))  # the idle timeout is 2 s
+
     def test_empty_lines_between_pipelined_requests(self):
         # RFC 9112 section 2.2: a stray CRLF before a request line is ignored, not a 400.
         conn = self.raw()
