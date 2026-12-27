@@ -890,9 +890,15 @@ int server_run(const server_config *cfg) {
             fprintf(stderr, "cserve: cannot listen on port %d: %s\n", cfg->port, strerror(errno));
             return 1;
         }
-        /* The listener is level triggered: a burst we do not fully drain is reported again. */
+        /* The listener is level triggered: a burst we do not fully drain is reported again. Its result
+         * went unchecked, but the listener is already in the SO_REUSEPORT group, so a worker whose epoll set
+         * did not take it (ENOMEM, or ENOSPC at fs.epoll.max_user_watches) was still handed its share of new
+         * connections and never woke for them: those clients hung while the server said it was listening. */
         struct epoll_event ev = {.events = EPOLLIN, .data.ptr = NULL};
-        epoll_ctl(w->epfd, EPOLL_CTL_ADD, w->listen_fd, &ev);
+        if (epoll_ctl(w->epfd, EPOLL_CTL_ADD, w->listen_fd, &ev) < 0) {
+            fprintf(stderr, "cserve: cannot watch the listener of worker %d: %s\n", i + 1, strerror(errno));
+            return 1;
+        }
     }
     /* Every worker's listener is already in the SO_REUSEPORT group, so one whose thread did not start
      * would still be handed its share of new connections, and they would wait forever with nobody to
