@@ -167,6 +167,14 @@ static void test_versions_and_headers(void) {
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n", &r) ==
           PARSE_ERROR);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: -1\r\n\r\n", &r) == PARSE_ERROR);
+    /* 18 digits always fit a long long; 19 can overflow it (signed overflow, undefined) and wrap to a
+     * small or negative length, so they are refused rather than read. */
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 999999999999999999\r\n\r\n", &r) == PARSE_OK &&
+          r.content_length == 999999999999999999LL);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 9999999999999999999\r\n\r\n", &r) ==
+          PARSE_ERROR);
+    CHECK(parse("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 18446744073709551616\r\n\r\n", &r) ==
+          PARSE_ERROR);
 }
 
 /* A Host value that is not host[:port] is a 400 (RFC 9112 3.2); an empty one is allowed. */
@@ -217,6 +225,21 @@ static void test_host_value(void) {
     CHECK(parse("GET / HTTP/1.1\r\nHost: a%\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET / HTTP/1.1\r\nHost: a%:80\r\n\r\n", &r) == PARSE_ERROR);
     CHECK(parse("GET http://a%2g/x HTTP/1.1\r\nHost: a\r\n\r\n", &r) == PARSE_ERROR); /* the authority too */
+    /* The text in brackets is copied into a 64 byte buffer for inet_pton, with its NUL. No address is
+     * that long (45 characters at most), so 63 characters are refused by inet_pton and 64 by the length
+     * check before the copy; without that check, or with it one off, the NUL goes one byte past the
+     * buffer on the stack, from the Host line or the authority of any client's request. */
+    char h[256], ip[80];
+    for (int n = 62; n <= 66; n++) {
+        memset(ip, '0', (size_t)n);
+        ip[n] = '\0';
+        snprintf(h, sizeof h, "GET / HTTP/1.1\r\nHost: [%s]\r\n\r\n", ip);
+        CHECK(parse(h, &r) == PARSE_ERROR);
+        snprintf(h, sizeof h, "GET http://[%s]:80/x HTTP/1.1\r\nHost: a\r\n\r\n", ip);
+        CHECK(parse(h, &r) == PARSE_ERROR);
+    }
+    CHECK(parse("GET / HTTP/1.1\r\nHost: [0000:0000:0000:0000:0000:ffff:255.255.255.255]\r\n\r\n", &r) ==
+          PARSE_OK); /* the longest form, 45 characters */
 }
 
 /* A NUL inside a header line must make the request a 400, not be skipped over (RFC 9110 5.5). */
