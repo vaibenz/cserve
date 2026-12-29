@@ -258,6 +258,21 @@ class ServerTest(unittest.TestCase):
         r.read()
         self.assertEqual(r.status, 404)
 
+    def test_path_through_a_file_is_not_found(self):
+        # A file used as a directory ("/hello.txt/", "/hello.txt/x") fails the open with ENOTDIR, which no
+        # test reached since every missing path was missing at its last segment. It is a page that is not
+        # there, so a 404 that keeps the connection, never the file itself (a trailing slash would then
+        # resolve the page's relative links one level too deep) and never a 500, which tells a client or
+        # proxy the server failed and the request is worth retrying.
+        conn = self.raw()
+        for path in ["/hello.txt/", "/hello.txt/x", "/docs/index.html/", "/hello.txt/index.html"]:
+            conn.send(get(self.port, path))
+            status, _, body = conn.response()
+            self.assertEqual(status, 404, path)
+            self.assertNotIn(b"hello world", body, path)
+        conn.send(get(self.port, "/hello.txt"))
+        self.assertEqual(conn.response()[::2], (200, b"hello world\n"))
+
     def test_name_longer_than_a_file_name_can_be_is_not_found(self):
         # A segment past NAME_MAX (255 bytes) fails the open with ENAMETOOLONG. It was answered 414 URI Too
         # Long, though the target is well under the server's limit; no such file can exist, so it is a 404,
