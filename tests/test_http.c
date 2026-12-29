@@ -577,6 +577,17 @@ static void test_conditional_helpers(void) {
     CHECK(http_parse_date("Sun Nov  6 24:49:37 1994") == HTTP_DATE_INVALID);
     CHECK(http_parse_date("Sun Nov 6  08:49:37 1994") == HTTP_DATE_INVALID);
     CHECK(http_parse_date("Sat, 29 Feb 2025 00:00:00 GMT") == HTTP_DATE_INVALID);
+    /* A day past the end of its month is refused, not read as the first of the next one. Each is given the
+     * weekday of that next day, so the weekday check alone would let it through: 29 February is a leap day
+     * only in a year divisible by 4 that is not a century, or one divisible by 400. */
+    CHECK(http_parse_date("Thu, 29 Feb 1900 00:00:00 GMT") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Mon, 29 Feb 2100 00:00:00 GMT") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Tue, 29 Feb 2000 00:00:00 GMT") == 951782400LL);
+    CHECK(http_parse_date("Tue, 29 Feb 2400 00:00:00 GMT") == 13574563200LL);
+    CHECK(http_parse_date("Fri, 31 Apr 2026 00:00:00 GMT") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Wed, 31 Jun 2026 00:00:00 GMT") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Thu Sep 31 00:00:00 2026") == HTTP_DATE_INVALID);
+    CHECK(http_parse_date("Sun, 00 Nov 1994 08:49:37 GMT") == HTTP_DATE_INVALID);
     /* Dates before 1970 are dates too, negative ones, and -1 is one of them: an If-Unmodified-Since from
      * before 1970 was taken for one that does not parse and ignored, so the file was sent, not a 412. */
     CHECK(http_parse_date("Wed, 31 Dec 1969 23:59:59 GMT") == -1);
