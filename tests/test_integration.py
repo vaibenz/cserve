@@ -294,6 +294,56 @@ class ServerTest(unittest.TestCase):
             self.assertNotIn(b"SECRET", body)
             conn.close()
 
+    def test_symlink_escapes_are_refused_without_openat2(self):
+        # Before Linux 5.6 there is no openat2, and the file is opened with openat and then refused unless
+        # its real path lies in the root. Every other test runs where openat2 exists, so that check never
+        # ran: a preloaded shim makes openat2 fail with ENOSYS, as an old kernel does. A sibling directory
+        # whose name starts with the root's ("www2" next to "www") must not pass as inside it.
+        base = os.path.dirname(self.root)
+        sibling = self.root + "2"
+        os.makedirs(sibling, exist_ok=True)
+        with open(os.path.join(sibling, "secret.txt"), "w") as f:
+            f.write("SIBLING SECRET")
+        link = os.path.join(self.root, "sibling.txt")
+        os.symlink("../" + os.path.basename(sibling) + "/secret.txt", link)
+        self.addCleanup(os.unlink, link)
+        shim_c, shim = os.path.join(base, "openat2_shim.c"), os.path.join(base, "openat2_shim.so")
+        marker = os.path.join(base, "openat2_refused")
+        with open(shim_c, "w") as f:
+            f.write("#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <fcntl.h>\n"
+                    "#include <stdarg.h>\n#include <stdlib.h>\n#include <sys/syscall.h>\n#include <unistd.h>\n"
+                    "long syscall(long n, ...) {\n"
+                    "    static long (*real)(long, ...);\n"
+                    "    if (!real) real = (long (*)(long, ...))dlsym(RTLD_NEXT, \"syscall\");\n"
+                    "    if (n == SYS_openat2) {\n"
+                    "        close(open(getenv(\"OPENAT2_MARKER\"), O_WRONLY | O_CREAT, 0600));\n"
+                    "        errno = ENOSYS;\n"
+                    "        return -1;\n"
+                    "    }\n"
+                    "    va_list ap;\n    va_start(ap, n);\n    long a[6];\n"
+                    "    for (int i = 0; i < 6; i++) a[i] = va_arg(ap, long);\n    va_end(ap);\n"
+                    "    return real(n, a[0], a[1], a[2], a[3], a[4], a[5]);\n}\n")
+        subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-o", shim, shim_c, "-ldl"],
+                       check=True, capture_output=True)
+        env = {"LD_PRELOAD": shim, "ASAN_OPTIONS": "verify_asan_link_order=0", "OPENAT2_MARKER": marker}
+        port, proc = start_server(self.root, [], env=env)
+        try:
+            for path, status, body in [("/hello.txt", 200, b"hello world\n"), ("/docs/", 200, b"<h1>docs</h1>"),
+                                       ("/linked/", 200, b"<h1>shared</h1>"), ("/escape.txt", 403, None),
+                                       ("/leaky/", 403, None), ("/sibling.txt", 403, None),
+                                       ("/../secret.txt", 403, None), ("//etc/passwd", 404, None)]:
+                conn = RawConn(port)
+                conn.send(get(port, path))
+                got, _, got_body = conn.response()
+                conn.close()
+                self.assertEqual(got, status, path)
+                if body is not None:
+                    self.assertEqual(got_body, body, path)
+                self.assertNotIn(b"SECRET", got_body, path)
+        finally:
+            stop_server(proc)
+        self.assertTrue(os.path.exists(marker), "the shim never saw an openat2, so the fallback did not run")
+
     def test_extra_leading_slashes_stay_in_the_root(self):
         # "//hello.txt" was opened as the absolute path "/hello.txt", from the host's "/" instead of the
         # root, so a file that is there got 403 and, without openat2, a host path's existence leaked.
