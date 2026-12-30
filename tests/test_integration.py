@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import os
 import resource
+import select
 import signal
 import socket
 import ssl
@@ -1623,6 +1624,73 @@ class TlsTest(unittest.TestCase):
             stop_server(proc)
         self.assertTrue(data.startswith(b"HTTP/1.1 408 Request Timeout\r\n"), data[:80])
         self.assertIn(b"Connection: close\r\n", data)
+
+    def test_record_trickled_on_a_kept_connection_runs_out_of_time(self):
+        # On plain HTTP the first byte of a later request starts its head deadline. Over TLS a request only
+        # reaches the parser once its whole record has arrived, so a client that trickled the bytes of a
+        # record on a kept connection never started the deadline, and since every byte was an event, it
+        # reset the idle timeout too: one byte now and then held the connection forever (Slowloris).
+        port, proc = start_server(os.path.join(self.tmp.name, "www"),
+                                  ["-c", self.cert, "-k", self.key, "-H", "1", "-i", "30"])
+        try:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+            self.addCleanup(sock.close)
+            inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+            tls = self.context().wrap_bio(inc, out, server_hostname="localhost")
+
+            def pump():
+                data = sock.recv(65536)
+                if data:
+                    inc.write(data)
+                else:
+                    inc.write_eof()
+                return data
+
+            def read_all():
+                got = b""
+                while True:
+                    try:
+                        chunk = tls.read(65536)
+                        if not chunk:
+                            return got
+                        got += chunk
+                    except ssl.SSLWantReadError:
+                        if not pump():
+                            return got
+                    except (ssl.SSLZeroReturnError, ssl.SSLEOFError):
+                        return got
+
+            while True:
+                try:
+                    tls.do_handshake()
+                    break
+                except ssl.SSLWantReadError:
+                    sock.sendall(out.read())
+                    pump()
+            sock.sendall(out.read())
+            tls.write(get(port))
+            sock.sendall(out.read())
+            resp = b""
+            while not resp.endswith(b"hello world\n"):
+                try:
+                    resp += tls.read(65536)
+                except ssl.SSLWantReadError:
+                    pump()
+            self.assertTrue(resp.startswith(b"HTTP/1.1 200 OK\r\n"), resp[:80])
+
+            # The next request, one byte of its record every 0.25 s, never the whole record.
+            tls.write(get(port))
+            record = out.read()
+            start = time.time()
+            for b in record[:16]:
+                if select.select([sock], [], [], 0.25)[0]:
+                    break  # the server has answered or closed
+                sock.send(bytes([b]))
+            self.assertLess(time.time() - start, 3.0, "trickled record kept the connection past its deadline")
+            data = read_all()
+        finally:
+            stop_server(proc)
+        self.assertTrue(data.startswith(b"HTTP/1.1 408 Request Timeout\r\n"), data[:80])
 
     def test_session_freed_when_a_connection_cannot_be_registered(self):
         # epoll_ctl can refuse a new socket (ENOSPC past fs.epoll.max_user_watches). The connection was

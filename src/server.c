@@ -658,8 +658,17 @@ static void conn_handle(worker *w, conn *c) {
              * timeout used to leave the client only the rest of it to send its next request. */
             conn_touch(w, c);
         }
+        unsigned long long raw = c->ssl ? tls_bytes_received(c->ssl) : 0;
         if (!c->eof && c->rlen < RBUF_SIZE && conn_read(c) < 0) { conn_close(w, c); return; }
-        if (c->rlen == 0) { if (c->eof) conn_close(w, c); return; }
+        if (c->rlen == 0) {
+            if (c->eof) conn_close(w, c);
+            /* Over TLS a request reaches rbuf only once its whole record is in, so bytes that came with
+             * nothing to show for them are part of one: its head is on the clock as from its first byte,
+             * like plain HTTP. Else a client trickling a record on a kept connection, each byte an event
+             * that touches the idle clock, held the connection with no deadline at all. */
+            else if (c->ssl && tls_bytes_received(c->ssl) != raw) head_start(w, c);
+            return;
+        }
 
         http_request req;
         parse_result pr = http_parse_request(c->rbuf, c->rlen, &req);

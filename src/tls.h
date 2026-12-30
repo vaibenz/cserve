@@ -31,6 +31,10 @@ int tls_handshake(SSL *ssl);
 /* Bytes read, 0 at a clean close_notify or EOF, TLS_WANT, or -1. */
 ssize_t tls_read(SSL *ssl, void *buf, size_t len);
 
+/* Bytes taken from the socket so far, those of a record not yet whole included. A request only reaches
+ * tls_read once its record is complete, so this is how a client sending part of one is seen at all. */
+unsigned long long tls_bytes_received(SSL *ssl);
+
 /* Bytes written (may be partial), TLS_WANT, or -1. */
 ssize_t tls_write(SSL *ssl, const void *buf, size_t len);
 

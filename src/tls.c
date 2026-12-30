@@ -87,6 +87,8 @@ ssize_t tls_read(SSL *ssl, void *buf, size_t len) {
     return classify(ssl, r);
 }
 
+unsigned long long tls_bytes_received(SSL *ssl) { return (unsigned long long)BIO_number_read(SSL_get_rbio(ssl)); }
+
 ssize_t tls_write(SSL *ssl, const void *buf, size_t len) {
     ERR_clear_error();
     size_t n = 0;
