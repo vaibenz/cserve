@@ -7,8 +7,10 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-static void usage(const char *prog) {
-    fprintf(stderr,
+/* Asked for with -h, the usage is the answer and goes to stdout, so "cserve -h | less" pages it; after a
+ * refused option it explains an error and goes to stderr. */
+static void usage(FILE *out, const char *prog) {
+    fprintf(out,
             "usage: %s [-p port] [-r root] [-t threads] [-i idle_sec] [-H header_sec] [-m max_conns]\n"
             "       [-c cert.pem -k key.pem] [-q]\n"
             "  -p  port to listen on (default 8080)\n"
@@ -41,7 +43,7 @@ static int positive_int(const char *s) {
  * only answer, so "-t 2000" or "-p 70000" left the user to guess which of several options was wrong and why. */
 static int refuse(const char *prog, int opt, const char *value, const char *want) {
     fprintf(stderr, "%s: -%c wants %s, not '%s'\n", prog, opt, want, value);
-    usage(prog);
+    usage(stderr, prog);
     return 2;
 }
 
@@ -78,7 +80,7 @@ int main(int argc, char **argv) {
         case 'c': cfg.tls_cert = optarg; break;
         case 'k': cfg.tls_key = optarg; break;
         case 'q': cfg.quiet = 1; break;
-        default: usage(argv[0]); return opt == 'h' ? 0 : 2;
+        default: usage(opt == 'h' ? stdout : stderr, argv[0]); return opt == 'h' ? 0 : 2;
         }
     }
     /* getopt stops at, or moves to the end, anything that is not an option. "cserve /srv/site"
@@ -86,12 +88,12 @@ int main(int argc, char **argv) {
     if (optind < argc) {
         fprintf(stderr, "%s: unexpected argument '%s' (the directory to serve is given with -r)\n", argv[0],
                 argv[optind]);
-        usage(argv[0]);
+        usage(stderr, argv[0]);
         return 2;
     }
     if (!cfg.tls_cert != !cfg.tls_key) {
         fprintf(stderr, "%s: -c and -k go together, a certificate needs its key\n", argv[0]);
-        usage(argv[0]);
+        usage(stderr, argv[0]);
         return 2;
     }
     /* The default thread count is the CPU count, which can pass the 1024 that -t allows on a large host. */

@@ -1814,6 +1814,16 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn(b"-c and -k go together", r.stderr)
 
+    def test_help_goes_to_stdout_and_succeeds(self):
+        # Asked for, the usage is the answer, not an error: it went to stderr, so "cserve -h | less" showed nothing.
+        r = self.run_binary(["-h"])
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        self.assertIn(b"usage", r.stdout)
+        self.assertIn(b"-r  directory to serve", r.stdout)
+        r = self.run_binary(["-x", "-r", "/nonexistent"])
+        self.assertEqual((r.returncode, r.stdout), (2, b""))
+        self.assertIn(b"usage", r.stderr)
+
     def test_stray_arguments_are_refused(self):
         # A root given without -r used to be ignored, and ./www served in its place.
         for args in (["/srv/site"], ["-p", "8080", "extra"], ["-q", "-t", "2", "www", "-i", "5"]):
