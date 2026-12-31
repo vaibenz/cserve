@@ -30,6 +30,14 @@ SSL_CTX *tls_context(const char *cert_file, const char *key_file) {
     /* Partial writes, and the retry of a write may use a different buffer address. */
     SSL_CTX_set_mode(ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER |
                               SSL_MODE_RELEASE_BUFFERS);
+    /* TLS 1.2 only with forward secret key exchange and AEAD ciphers (TLS 1.3 suites are all of that already,
+     * and set apart). OpenSSL's default list also took CBC with HMAC SHA1 or SHA256, the construction behind
+     * Lucky Thirteen, and with an RSA certificate plain RSA key exchange, where whoever later gets the key
+     * can decrypt every recorded session. A client that offers only those is refused the handshake. */
+    if (SSL_CTX_set_cipher_list(ctx, "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+                                     "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
+                                     "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305") != 1)
+        goto fail;
     if (SSL_CTX_use_certificate_chain_file(ctx, cert_file) != 1) goto fail;
     if (SSL_CTX_use_PrivateKey_file(ctx, key_file, SSL_FILETYPE_PEM) != 1) goto fail;
     if (SSL_CTX_check_private_key(ctx) != 1) goto fail;

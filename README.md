@@ -18,7 +18,7 @@ On a 2 vCPU cloud VM it serves about 139,000 requests per second for a small pag
 * Zero copy file transfer with `sendfile`, header coalescing with `MSG_MORE`
 
 **TLS**
-* TLS 1.2 and 1.3 with OpenSSL, ALPN `http/1.1` (or `http/1.0` for a client that offers only that), no renegotiation, no compression
+* TLS 1.2 and 1.3 with OpenSSL, TLS 1.2 limited to forward secret AEAD ciphers (ECDHE with AES-GCM or ChaCha20-Poly1305), ALPN `http/1.1` (or `http/1.0` for a client that offers only that), no renegotiation, no compression
 * Non blocking handshake, reads and writes driven by the same edge triggered events as plain HTTP
 
 **Hostile clients**
@@ -30,7 +30,7 @@ On a 2 vCPU cloud VM it serves about 139,000 requests per second for a small pag
 * A connection cap that evicts the longest idle keep alive connection, and no busy loop when out of file descriptors
 
 **Testing**
-* 400 parser unit checks, 99 end to end tests (plain, TLS and attacks), all under AddressSanitizer and UndefinedBehaviorSanitizer
+* 400 parser unit checks, 100 end to end tests (plain, TLS and attacks), all under AddressSanitizer and UndefinedBehaviorSanitizer
 * A libFuzzer harness with property checks, run in CI
 
 ## Architecture

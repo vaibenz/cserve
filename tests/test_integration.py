@@ -1482,6 +1482,29 @@ class TlsTest(unittest.TestCase):
         self.assertIn(s.version(), ("TLSv1.2", "TLSv1.3"))
         self.assertEqual(s.selected_alpn_protocol(), "http/1.1")
 
+    def test_tls_1_2_takes_only_forward_secret_aead_ciphers(self):
+        # OpenSSL's default list let a TLS 1.2 client settle on CBC with HMAC SHA1 or SHA256.
+        for cipher in ("ECDHE-ECDSA-AES128-SHA", "ECDHE-ECDSA-AES256-SHA", "ECDHE-ECDSA-AES128-SHA256",
+                       "ECDHE-ECDSA-AES256-SHA384"):
+            ctx = self.context()
+            ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+            ctx.set_ciphers(cipher + ":@SECLEVEL=0")
+            with self.assertRaises(ssl.SSLError, msg=cipher):
+                self.tls_socket(ctx)
+        for cipher in ("ECDHE-ECDSA-AES128-GCM-SHA256", "ECDHE-ECDSA-AES256-GCM-SHA384",
+                       "ECDHE-ECDSA-CHACHA20-POLY1305"):
+            ctx = self.context()
+            ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+            ctx.set_ciphers(cipher)
+            s = self.tls_socket(ctx)
+            self.assertEqual((s.version(), s.cipher()[0]), ("TLSv1.2", cipher))
+            s.sendall(get(self.port))
+            data = b""
+            while b"hello world\n" not in data:
+                chunk = s.recv(65536)
+                self.assertTrue(chunk, "closed early")
+                data += chunk
+
     def test_keep_alive_over_tls(self):
         c = self.https()
         for _ in range(100):
