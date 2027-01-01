@@ -623,6 +623,21 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"Connection: close", head)
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(self.big).digest())
 
+    def test_not_modified_that_closes_reaches_a_client_still_sending(self):
+        # A 304 that closes (HTTP/1.0, or "Connection: close") lingers like any other answer that closes:
+        # a client that pipelined more requests behind its revalidation is still sending when the 304 is
+        # queued, and closing with those bytes unread would have the kernel reset the connection, losing
+        # the 304. The 304 is built on a path of its own, and no test sent more after one that closes.
+        etag = self.fetch("/hello.txt")[0].getheader("ETag")
+        more = b"GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n" * (4 * 1024 * 1024 // 37)
+        for head in [f"GET /hello.txt HTTP/1.0\r\nIf-None-Match: {etag}\r\n\r\n",
+                     f"GET /hello.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\nIf-None-Match: {etag}\r\n\r\n"]:
+            conn = self.raw()
+            conn.send(head.encode() + more)
+            status, headers, body = conn.response()
+            self.assertEqual((status, headers["connection"], body), (304, "close", b""), head)
+            self.assertTrue(conn.is_closed())
+
     def test_header_too_large(self):
         conn = self.raw()
         conn.send(b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: " + b"a" * 10000 + b"\r\n\r\n")
