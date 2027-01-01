@@ -496,7 +496,16 @@ static void test_range(void) {
     CHECK(http_parse_range("bytes=-5000", 1000, &a, &b) == 1 && a == 0 && b == 999);
     CHECK(http_parse_range("bytes=900-5000", 1000, &a, &b) == 1 && a == 900 && b == 999);
     CHECK(http_parse_range("bytes=999-999", 1000, &a, &b) == 1 && a == 999 && b == 999);
+    /* A last position equal to the size, one past the last byte, is clamped like any larger one (RFC 9110
+     * section 14.1.2). Every end past the file was far past it, so clamping only ends above the size still
+     * passed, and "bytes=0-1000" of 1,000 bytes promised 1,001 and cut the connection after the 1,000th. */
+    CHECK(http_parse_range("bytes=0-1000", 1000, &a, &b) == 1 && a == 0 && b == 999);
+    CHECK(http_parse_range("bytes=999-1000", 1000, &a, &b) == 1 && a == 999 && b == 999);
+    CHECK(http_parse_range("bytes=0-1001", 1000, &a, &b) == 1 && a == 0 && b == 999);
+    CHECK(http_parse_range("bytes=-1000", 1000, &a, &b) == 1 && a == 0 && b == 999);
+    CHECK(http_parse_range("bytes=-999", 1000, &a, &b) == 1 && a == 1 && b == 999);
     CHECK(http_parse_range("bytes=1000-", 1000, &a, &b) == -1);
+    CHECK(http_parse_range("bytes=1000-1000", 1000, &a, &b) == -1);
     CHECK(http_parse_range("bytes=-0", 1000, &a, &b) == -1);
     CHECK(http_parse_range("bytes=0-", 0, &a, &b) == -1);
     /* A suffix of an empty file is satisfiable (RFC 9110 section 14.1.1) but empty: the whole file, not 416. */
