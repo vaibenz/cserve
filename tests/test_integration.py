@@ -5,6 +5,7 @@ Uses only the Python standard library.
 """
 import datetime
 import email.utils
+import errno
 import hashlib
 import http.client
 import os
@@ -297,8 +298,10 @@ class ServerTest(unittest.TestCase):
     def test_symlink_escapes_are_refused_without_openat2(self):
         # Before Linux 5.6 there is no openat2, and the file is opened with openat and then refused unless
         # its real path lies in the root. Every other test runs where openat2 exists, so that check never
-        # ran: a preloaded shim makes openat2 fail with ENOSYS, as an old kernel does. A sibling directory
-        # whose name starts with the root's ("www2" next to "www") must not pass as inside it.
+        # ran: a preloaded shim makes openat2 fail with ENOSYS, as an old kernel does, and then with EPERM,
+        # as a seccomp filter that does not know openat2 does (Docker's default profile before 20.10): that
+        # EPERM was taken as the file's answer, so every file got 403. A sibling directory whose name starts
+        # with the root's ("www2" next to "www") must not pass as inside it.
         base = os.path.dirname(self.root)
         sibling = self.root + "2"
         os.makedirs(sibling, exist_ok=True)
@@ -317,7 +320,7 @@ class ServerTest(unittest.TestCase):
                     "    if (!real) real = (long (*)(long, ...))dlsym(RTLD_NEXT, \"syscall\");\n"
                     "    if (n == SYS_openat2) {\n"
                     "        close(open(getenv(\"OPENAT2_MARKER\"), O_WRONLY | O_CREAT, 0600));\n"
-                    "        errno = ENOSYS;\n"
+                    "        errno = atoi(getenv(\"OPENAT2_ERRNO\"));\n"
                     "        return -1;\n"
                     "    }\n"
                     "    va_list ap;\n    va_start(ap, n);\n    long a[6];\n"
@@ -325,24 +328,29 @@ class ServerTest(unittest.TestCase):
                     "    return real(n, a[0], a[1], a[2], a[3], a[4], a[5]);\n}\n")
         subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-o", shim, shim_c, "-ldl"],
                        check=True, capture_output=True)
-        env = {"LD_PRELOAD": shim, "ASAN_OPTIONS": "verify_asan_link_order=0", "OPENAT2_MARKER": marker}
-        port, proc = start_server(self.root, [], env=env)
-        try:
-            for path, status, body in [("/hello.txt", 200, b"hello world\n"), ("/docs/", 200, b"<h1>docs</h1>"),
-                                       ("/linked/", 200, b"<h1>shared</h1>"), ("/escape.txt", 403, None),
-                                       ("/leaky/", 403, None), ("/sibling.txt", 403, None),
-                                       ("/../secret.txt", 403, None), ("//etc/passwd", 404, None)]:
-                conn = RawConn(port)
-                conn.send(get(port, path))
-                got, _, got_body = conn.response()
-                conn.close()
-                self.assertEqual(got, status, path)
-                if body is not None:
-                    self.assertEqual(got_body, body, path)
-                self.assertNotIn(b"SECRET", got_body, path)
-        finally:
-            stop_server(proc)
-        self.assertTrue(os.path.exists(marker), "the shim never saw an openat2, so the fallback did not run")
+        for err in (errno.ENOSYS, errno.EPERM):
+            if os.path.exists(marker):
+                os.unlink(marker)
+            env = {"LD_PRELOAD": shim, "ASAN_OPTIONS": "verify_asan_link_order=0", "OPENAT2_MARKER": marker,
+                   "OPENAT2_ERRNO": str(err)}
+            port, proc = start_server(self.root, [], env=env)
+            try:
+                for path, status, body in [("/hello.txt", 200, b"hello world\n"),
+                                           ("/docs/", 200, b"<h1>docs</h1>"),
+                                           ("/linked/", 200, b"<h1>shared</h1>"), ("/escape.txt", 403, None),
+                                           ("/leaky/", 403, None), ("/sibling.txt", 403, None),
+                                           ("/../secret.txt", 403, None), ("//etc/passwd", 404, None)]:
+                    conn = RawConn(port)
+                    conn.send(get(port, path))
+                    got, _, got_body = conn.response()
+                    conn.close()
+                    self.assertEqual(got, status, (errno.errorcode[err], path))
+                    if body is not None:
+                        self.assertEqual(got_body, body, (errno.errorcode[err], path))
+                    self.assertNotIn(b"SECRET", got_body, path)
+            finally:
+                stop_server(proc)
+            self.assertTrue(os.path.exists(marker), "the shim never saw an openat2, so the fallback did not run")
 
     def test_extra_leading_slashes_stay_in_the_root(self):
         # "//hello.txt" was opened as the absolute path "/hello.txt", from the host's "/" instead of the

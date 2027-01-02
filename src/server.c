@@ -250,7 +250,11 @@ static int open_beneath(int dirfd, const char *rel) {
         fd = (int)syscall(SYS_openat2, dirfd, rel, &how, sizeof how);
         if (fd >= 0 || errno != EAGAIN) break;
     }
-    if (fd >= 0 || errno != ENOSYS) return fd;
+    /* ENOSYS is a kernel older than 5.6. EPERM is a seccomp filter that does not know openat2 and refuses
+     * what it does not know with EPERM, as Docker's default profile did before 20.10: every file was then
+     * answered 403. openat2 itself never says EPERM for an escape (that is EXDEV, or ELOOP for a magic
+     * link), and a real EPERM, from fanotify say, comes back from the openat below just the same. */
+    if (fd >= 0 || (errno != ENOSYS && errno != EPERM)) return fd;
 #endif
     int ffd = openat(dirfd, rel, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
     if (ffd < 0) return -1;
